@@ -159,17 +159,19 @@ function CabinetArt({ id, accent }: { id: string; accent: string }) {
           <path {...common} d="M8 50h16l8-6 8 6h16" />
         </>
       )}
-      {id === 'lumen' && (
+      {id === 'cleave' && (
         <>
-          <circle {...common} cx="32" cy="32" r="18" />
-          <circle {...common} cx="32" cy="32" r="7" />
-          <path {...common} d="M32 14v-6M50 32h6M32 50v6M14 32H8" />
+          <rect {...common} x="10" y="10" width="44" height="44" />
+          <path {...common} d="M10 34h14V20h16v34" />
+          <path {...common} d="M42 22l6 6M48 22l-6 6" />
         </>
       )}
-      {id === 'glassworks' && (
+      {id === 'waddle' && (
         <>
-          <path {...common} d="M14 12v26l14 12M50 12v26L36 50" />
-          <circle {...common} cx="32" cy="26" r="5" />
+          <ellipse {...common} cx="30" cy="40" rx="16" ry="10" />
+          <circle {...common} cx="44" cy="24" r="8" />
+          <path {...common} d="M51 25l8 1-8 3" />
+          <circle cx="46" cy="22" r="1.5" fill={accent} />
         </>
       )}
       {id === 'ballast' && (
