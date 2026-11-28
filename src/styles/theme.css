@@ -296,7 +296,9 @@ body,
   font-family: var(--font-display);
   font-size: 10px;
   letter-spacing: 0.2em;
-  color: var(--text-faint);
+  /* Games now draw bright scenes behind the HUD, so labels need real contrast. */
+  color: rgba(233, 236, 245, 0.72);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
 }
 
 .hud-value {
@@ -374,6 +376,12 @@ body,
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.06em;
   text-shadow: 0 0 32px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+/* Score digits use the body face: Orbitron's slashed zero reads as an icon. */
+.overlay-title.is-score {
+  font-family: var(--font-body);
+  font-weight: 800;
 }
 
 .overlay-body {
