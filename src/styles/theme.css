@@ -760,9 +760,10 @@ body,
   padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 28px);
   background: transparent;
   border: none;
-  color: var(--text-faint);
-  font-size: 10px;
+  color: rgba(235, 245, 242, 0.72);
+  font-size: 11px;
   letter-spacing: 0.18em;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
 }
 
 .touch-anywhere:active {
