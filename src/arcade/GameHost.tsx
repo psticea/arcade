@@ -6,7 +6,7 @@ import { InitialsEntry } from './InitialsEntry.tsx'
 import { TouchControls } from './TouchControls.tsx'
 import { GameBriefing } from './GameBriefing.tsx'
 import { isTouchDevice, pressEscape } from './touch.ts'
-import { getLastInitials, getScores, qualifies, setLastInitials, submitScore, type ScoreEntry } from './scores.ts'
+import { asksForInitials, getLastInitials, getScores, qualifies, setLastInitials, submitScore, type ScoreEntry } from './scores.ts'
 import { dailySeed } from '../lib/prng.ts'
 
 interface Props {
@@ -89,9 +89,19 @@ export function GameHost({ game, modeId, onExit }: Props) {
       instance.on('hud', (next) => { hudRef.current = next })
       instance.on('gameover', (payload) => {
         setResult(payload)
-        setPhase(qualifies(window.localStorage, game.id, modeId, payload.score)
-          ? 'initials'
-          : 'gameover')
+        const storage = window.localStorage
+        if (asksForInitials(storage, game.id, modeId, payload.score)) {
+          setPhase('initials')
+          return
+        }
+        if (qualifies(storage, game.id, modeId, payload.score)) {
+          setBoard(submitScore(storage, game.id, modeId, {
+            initials: getLastInitials(storage),
+            score: Math.floor(payload.score),
+            date: new Date().toISOString(),
+          }))
+        }
+        setPhase('gameover')
       })
 
       setPhase('playing')
@@ -148,6 +158,19 @@ export function GameHost({ game, modeId, onExit }: Props) {
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [phase, showHelp])
+
+  // Leaving the app mid-run opens the pause menu, so coming back never drops
+  // the player straight into a run that is already moving.
+  useEffect(() => {
+    if (phase !== 'playing') return
+    const onVisibility = () => {
+      if (!document.hidden) return
+      instanceRef.current?.pause()
+      setPhase('paused')
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => document.removeEventListener('visibilitychange', onVisibility)
+  }, [phase])
 
   // Game-over screen keys.
   useEffect(() => {
