@@ -62,27 +62,38 @@ score screen.
 
 Modes: **EXPEDITION**, and **DAILY** (everyone flies the same caverns).
 
-### CLEAVE — *draw a line, claim the screen*
-Qix, kept simple. The outer ring is land. Step off it and you draw a line through
-the open field, moving on your own like a snake — you can steer but not stop.
-Reach land again and every pocket without a Qix in it fills with colour. Claim
-75% to clear the level.
+### CLEAVE — *sail out, claim the lagoon*
+Qix in a sunlit coral lagoon, built portrait-first for a phone. Each reef is
+shaped by pre-claimed coral headlands, twin capes, shoals, or jetties that vary
+by seed and reef number, giving every board its own bays to bridge. Swipe or
+step off the shore and your little skiff casts a buoy rope across open water,
+moving on its own like a snake — you steer but cannot stop. Reach shore or a
+coral headland again and every open pocket without a jellyfish fills with sand.
+Claim 75% of the open water to clear the reef.
 
-Lose a life if the Qix touches your unfinished line, if you run into your own
-line, or if a Sparx catches you on the land. That is the whole rulebook.
+Lose a boat if a jellyfish snips your unfinished line, if you cross your own
+line, or if a reef crab catches you on the sandbar. Long exposed lines make the
+jellyfish lock on and steer toward your rope (capped strictly below boat speed
+so medium boxes stay viable on later reefs, while turn agility and jelly count
+escalate), and a live golden cut preview plus a top-layer red `×` self-cross
+warning let you read the geometry as you steer.
 
-The greed is in the scoring: a cut pays roughly the *square* of its size, so one
-bold 20% slice beats ten timid 2% ones. Gems in the field pay when you claim the
-cell they sit on, and a Qix fenced into a small enough pocket is captured —
-capture the last one and the whole board fills. SURGE (hold SPACE) nearly doubles
-your speed from a meter that refills when you let go, for outrunning a Qix to
-the coast.
+Deliberate, tidy cuts win the score: size tiers climb from ×1 up to a capped
+×2.4 (with diminishing return past 24%), and clean cuts of 4.5%+ with three
+turns or fewer earn a +20% bonus and chain a streak multiplier up to ×2.75
+(reset on death). Pearls pay when you claim their water, close-call escapes pay
+a bonus, and cornering a jellyfish into a small pocket (it sweats in panic)
+captures it — capture the last one and the whole lagoon fills. A brief card
+between reefs reports your best cut and chain, and the end card diagnoses your
+actual run (close launches, long unsurg'd sweeps, self-crosses, or shore crabs)
+while scaffolding your next goal. SURGE (hold SPACE or the bottom-right thumb
+button) boosts speed by 70% to beat a chasing jellyfish back to shore.
 
-From level 2, Sparx hunt you across the land. They cannot enter the field, so
-while you draw they go and wait where you left — come back somewhere else. Level
-4 adds a second Qix and level 7 a third.
+From reef 2, snappy reef crabs patrol the shore and boardwalks and wait where
+you launched — so land somewhere else. Reef 4 adds a second jellyfish and reef
+7 a third.
 
-Modes: **ARCADE**, and **DAILY** (everyone plays the same boards).
+Modes: **ARCADE**, and **DAILY** (everyone plays the same lagoons).
 
 ### WADDLE — *bring the ducklings home*
 Frogger, with a family. Mama Duck lives in the pond at the bottom; her five
@@ -141,7 +152,7 @@ Modes: **DESCENT**, and **DAILY** (everyone descends the same cathedral).
 npm install
 npm run dev      # http://localhost:5173/arcade/
 npm run build    # typecheck + production build
-npm test         # 204 tests
+npm test         # 215 tests
 ```
 
 Deployed to GitHub Pages from `main` (see `.github/workflows/deploy.yml`), which
@@ -221,7 +232,7 @@ Shared foundations, all decided by measurement rather than taste:
 
 ## Tests
 
-204 tests. The game rules run as pure simulations in Node; the touch controls and
+215 tests. The game rules run as pure simulations in Node; the touch controls and
 initials entry run under jsdom.
 
 Beyond the usual unit coverage, several tests exist to catch the failures that
