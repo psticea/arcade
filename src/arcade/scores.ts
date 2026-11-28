@@ -58,6 +58,22 @@ export function qualifies(storage: Storage, gameId: string, modeId: string, scor
   return lowest === undefined || score > lowest.score
 }
 
+/** Places on the board worth stopping a quick session to type initials for. */
+export const PODIUM = 3
+
+/**
+ * True when a score is worth interrupting the player for: a new top-three
+ * finish, or any board entry when we do not know their initials yet. Lesser
+ * board entries are saved under the last initials without asking, so the
+ * gap between one run and the next stays one tap.
+ */
+export function asksForInitials(storage: Storage, gameId: string, modeId: string, score: number): boolean {
+  if (!qualifies(storage, gameId, modeId, score)) return false
+  if (!getLastInitials(storage)) return true
+  const podium = getScores(storage, gameId, modeId)[PODIUM - 1]
+  return podium === undefined || score > podium.score
+}
+
 export function submitScore(
   storage: Storage,
   gameId: string,

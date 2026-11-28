@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { InitialsEntry } from '../arcade/InitialsEntry.tsx'
-import { getLastInitials, setLastInitials } from '../arcade/scores.ts'
+import { asksForInitials, getLastInitials, qualifies, setLastInitials, submitScore } from '../arcade/scores.ts'
 
 describe('initials entry', () => {
   afterEach(() => cleanup())
@@ -36,5 +36,22 @@ describe('initials entry', () => {
     expect(getLastInitials(storage)).toBe('RJ')
     storage.setItem('arcade.initials.v1', '<script>')
     expect(getLastInitials(storage)).toBe('')
+  })
+
+  it('asks for initials only for a podium finish once the player is known', () => {
+    const data = new Map<string, string>()
+    const storage = {
+      getItem: (key: string) => data.get(key) ?? null,
+      setItem: (key: string, value: string) => { data.set(key, value) },
+    } as Storage
+    expect(asksForInitials(storage, 'g', 'm', 50)).toBe(true)
+
+    setLastInitials(storage, 'RJ')
+    for (const score of [300, 200, 100]) {
+      submitScore(storage, 'g', 'm', { initials: 'RJ', score, date: '' })
+    }
+    expect(asksForInitials(storage, 'g', 'm', 150)).toBe(true)
+    expect(asksForInitials(storage, 'g', 'm', 90)).toBe(false)
+    expect(qualifies(storage, 'g', 'm', 90)).toBe(true)
   })
 })
