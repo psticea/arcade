@@ -111,20 +111,31 @@ while you draw they go and wait where you left — come back somewhere else. Lev
 Modes: **ARCADE**, and **DAILY** (everyone plays the same boards).
 
 ### WADDLE — *bring the ducklings home*
-Frogger, with a family. Mama Duck lives in the pond at the bottom; her six
-ducklings wait in nests on the far bank, across a busy road and a river of
-rapids. Hop over, land on a nest to pick a duckling up, and hop back into the
-pond to bring it home. Cars and trucks bump you; in the river only logs and
-turtles hold you up, and some turtles dive.
+Frogger, with a family. Mama Duck lives in the pond at the bottom; her five
+ducklings wait in nests on the far bank, across a river of rapids and a busy
+road. Hop over and land on a nest: that duckling joins a line that follows in
+Mama's exact footsteps. Lead the line back and it waddles into the pond after
+her. Cars and trucks bump Mama; in the river only logs and turtles hold her up,
+and some turtles dive.
 
-The gamble is on Mama's back: she can carry up to three ducklings, each one makes
-her hops a little slower, and a delivery pays the *square* of the family size —
-one, four or nine times. SPACE flaps two squares over whatever is in between, on
-a short recharge.
+The gamble is the length of the line. A family that makes it home together pays
+the *square* of its size — one, four, nine, sixteen or twenty-five times — but
+the family waddles at the pace of its littlest member (every duckling slows each
+hop), and every duckling is one more square of line still standing in the road or
+riding the river behind Mama, with nowhere safe to wait. A caught duckling runs
+back to its nest and everyone behind it panics and follows, so a hit near the
+front can cost most of the family — but never one of Mama's lives. Each break
+in the line takes 1,500 off the level's clear bonus, so a careful player's best
+line is usually three, not five. A bump on Mama
+sends the whole line back. SPACE flaps two squares over whatever is in between — a
+dashed ring shows where — and the line follows her footprints, so it skips that
+square too.
 
-Every hazard has a face: cars with headlight eyes and grins, grumpy trucks,
-sleepy turtles that puff up and panic before they dive, and ducklings that wave
-and bounce when Mama comes close.
+The board is portrait and built for a phone: one swipe anywhere is one hop (keep
+the finger down to keep hopping), tap to hop the way Mama faces, FLAP under the
+right thumb. The art is a sunny storybook park with ink outlines — cars with headlight
+eyes and grins, grumpy trucks, sleepy turtles that turn orange and sweat before
+they dive, and ducklings that wave when Mama comes close.
 
 Modes: **ARCADE**, and **DAILY** (everyone gets the same traffic).
 
@@ -141,7 +152,7 @@ losing the multiplier, at the cost of a genuinely tight window.
 npm install
 npm run dev      # http://localhost:5173/arcade/
 npm run build    # typecheck + production build
-npm test         # 167 tests
+npm test         # 218 tests
 ```
 
 Deployed to GitHub Pages from `main` (see `.github/workflows/deploy.yml`), which
@@ -221,7 +232,8 @@ Shared foundations, all decided by measurement rather than taste:
 
 ## Tests
 
-167 tests, all running against the pure simulations in Node.
+218 tests. The game rules run as pure simulations in Node; the touch controls and
+initials entry run under jsdom.
 
 Beyond the usual unit coverage, several tests exist to catch the failures that
 would not show up while playing the game the way it was meant to be played:
@@ -238,8 +250,16 @@ would not show up while playing the game the way it was meant to be played:
   ×8; holding THRUST and never letting go must scrape the roof, never break on it;
   and a capable pilot landing only on the ×1 depot must still run its tank down and
   score well under one that picks pads by position and fuel.
-- **WADDLE** — a lookahead bot must get all six ducklings home on level 1 on at
-  least 14 of 20 seeds, and every generated lane must leave a crossable gap.
+- **WADDLE** — a lookahead bot must get all five ducklings home on level 1 on at
+  least 14 of 20 seeds; every generated lane gap, including the one across the
+  wrap, must stay inside its bounds; and a careful lookahead bot asserts that
+  **no family size dominates** — over a 150-second session a line of three
+  outscores both two and five, because the full line breaks far more often and
+  every break costs clear bonus (even below the bonus floor). Gesture tests pin
+  the phone controls: a flick of any length is one hop, a short swipe or a flick
+  whose movement arrives only on release hops that way (never forward), a thumb
+  curling at the end of a flick adds nothing, a brief pause before lifting never
+  repeats, and only a deliberate hold does.
 - **BALLAST** — headless policy runs assert that **no strategy dominates**: sitting
   in the safe centre scores almost nothing, micro-flipping loses to a committed
   line, spamming the double-flip loses to using it sparingly, and both the
