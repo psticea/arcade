@@ -451,7 +451,9 @@ body,
 }
 
 .stat-list strong {
-  font-family: var(--font-display);
+  /* Body face: Orbitron's slashed zero reads as an icon in stat values. */
+  font-family: var(--font-body);
+  font-weight: 700;
   font-size: 17px;
   font-variant-numeric: tabular-nums;
 }
@@ -479,7 +481,7 @@ body,
 
 .score-board .rank { color: var(--text-faint); }
 .score-board .initials { text-align: left; letter-spacing: 0.2em; }
-.score-board .points { color: var(--text); }
+.score-board .points { color: var(--text); font-family: var(--font-body); font-weight: 600; }
 
 .initials {
   display: flex;
