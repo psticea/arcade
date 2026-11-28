@@ -63,7 +63,7 @@ export const GAMES: GameDefinition[] = [
     briefing: {
       story: 'A survey drone descending through a chain of caves, lit only by its own lamp. Each landing takes you one cavern deeper, and the roof comes down as you go.',
       goal: 'Pick a pad, then land on it softly and upright, both feet on the deck. Every landing opens a deeper, tighter cavern.',
-      ends: 'You hit rock or a pad faster than the safe speed, touch down on a pad leaning too far, fly up into the roof too fast, or run dry and come to rest anywhere but a pad.',
+      ends: 'You hit rock or a pad faster than the safe speed, touch down on a pad leaning too far, hard-burn up into the roof, or run dry and come to rest anywhere but a pad.',
       scoring: [
         'A landing pays 500 × pad value × run multiplier × softness × (1 + fuel remaining).',
         'Pads are worth ×1, ×3 and ×8. The ×8 sits in a chasm between two spires; the ×1 is a fuel depot and gives back about twice the fuel the ×8 does.',
@@ -72,9 +72,9 @@ export const GAMES: GameDefinition[] = [
       ],
       controls: [
         { keys: '← →', touchKeys: '◀ ▶', action: 'Lean the drone while held. Let go and a gyro levels it again.', hold: true },
-        { keys: '↑', touchKeys: 'THRUST', action: 'Main engine. Pushes whichever way the drone is pointing, and burns fuel.', hold: true },
-        { keys: 'SPACE', touchKeys: 'BURN', action: 'Hard burn — roughly double thrust for triple the fuel.', hold: true },
-        { keys: '↓', touchKeys: 'SURVEY', action: 'Pull back to see the whole cavern and every pad.', hold: true },
+        { keys: '↑', touchKeys: 'THRUST', action: 'Main engine. Pushes whichever way the drone is pointing, and burns fuel. Its climb is governed, so it alone can only scrape the roof.', hold: true },
+        { keys: 'SPACE', touchKeys: 'BURN', action: 'Hard burn — roughly double thrust for triple the fuel, with no climb limit.', hold: true },
+        { keys: '↓', touchKeys: 'SURVEY', action: 'Pull back to see the whole cavern and every pad. Time stops while you look.', hold: true },
       ],
       tip: 'Each cavern waits for your first touch. A slow bump on bare rock is harmless. Landings refuel you — less the deeper you go — and a dry tank can still glide onto a pad to refuel.',
     },

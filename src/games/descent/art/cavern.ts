@@ -200,6 +200,27 @@ function drawWalls(frame: DescentFrame, terrain: Terrain): void {
     ctx.fillStyle = body
     ctx.fillRect(Math.min(x, outer), -reach, reach, reach * 2)
 
+    // Same grain and strata as the floor, so the walls read as the same rock
+    // turned on its side rather than as flat slabs.
+    ctx.save()
+    ctx.beginPath()
+    ctx.rect(Math.min(x, outer), -reach, reach, reach * 2)
+    ctx.clip()
+    drawGrain(frame, 83)
+    ctx.strokeStyle = css(palette.rockDark, 0.7)
+    ctx.lineWidth = 0.12
+    for (const depth of [2.2, 5, 8.6, 13]) {
+      ctx.beginPath()
+      const sx = x + direction * depth
+      for (let y = roof - 6; y <= floor + 6; y += 2) {
+        const wobble = (hash2(Math.round(y), depth * 7 + direction) - 0.5) * 0.8
+        if (y === roof - 6) ctx.moveTo(sx + wobble, y)
+        else ctx.lineTo(sx + wobble, y)
+      }
+      ctx.stroke()
+    }
+    ctx.restore()
+
     ctx.strokeStyle = css(palette.rim, 0.45)
     ctx.lineWidth = Math.max(0.13, 1.3 / frame.scale)
     ctx.beginPath()
@@ -238,6 +259,8 @@ function drawMass(frame: DescentFrame, terrain: Terrain, roof: boolean): void {
   ctx.save()
   ctx.clip()
   drawBedding(frame, terrain, roof)
+  drawGrain(frame, roof ? 41 : 0)
+  drawDepthShade(frame, profile, roof)
   drawSeams(frame, terrain, roof)
   ctx.restore()
 
@@ -444,4 +467,132 @@ export function drawAirborneDust(frame: DescentFrame): void {
 /** How far the rock reaches at a world x, used to place ground-effect dust. */
 export function surfaceAt(terrain: Terrain, x: number): number {
   return sampleFloor(terrain, Math.max(0, Math.min(WORLD_WIDTH, x)))
+}
+
+/**
+ * Rock grain: a tiling texture of speckle, blotches and hairline fractures.
+ *
+ * Without it every rock face was a smooth gradient, which on a phone reads as
+ * flat grey card. Built once into a small tile and laid down as a pattern in
+ * world space, so it costs one fill per mass and sticks to the rock as the
+ * camera moves.
+ */
+const GRAIN_PX = 160
+const GRAIN_WORLD = 11
+let grainTile: HTMLCanvasElement | undefined
+const grainPatterns = new WeakMap<CanvasRenderingContext2D, CanvasPattern | null>()
+
+function buildGrainTile(): HTMLCanvasElement {
+  const canvas = document.createElement('canvas')
+  canvas.width = GRAIN_PX
+  canvas.height = GRAIN_PX
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return canvas
+
+  // Blotches: periodic value noise, so the tile has no seams.
+  const cells = 8
+  const size = GRAIN_PX / cells
+  const value = (i: number, j: number) => hash2(((i % cells) + cells) % cells, ((j % cells) + cells) % cells)
+  for (let py = 0; py < GRAIN_PX; py += 4) {
+    for (let px = 0; px < GRAIN_PX; px += 4) {
+      const gx = px / size
+      const gy = py / size
+      const i = Math.floor(gx)
+      const j = Math.floor(gy)
+      const fx = gx - i
+      const fy = gy - j
+      const sx = fx * fx * (3 - 2 * fx)
+      const sy = fy * fy * (3 - 2 * fy)
+      const top = value(i, j) + (value(i + 1, j) - value(i, j)) * sx
+      const bottom = value(i, j + 1) + (value(i + 1, j + 1) - value(i, j + 1)) * sx
+      const n = top + (bottom - top) * sy - 0.5
+      ctx.fillStyle = n > 0 ? `rgba(255,240,225,${n * 0.1})` : `rgba(0,0,0,${-n * 0.3})`
+      ctx.fillRect(px, py, 4, 4)
+    }
+  }
+
+  // Speckle: independent per pixel pair, which tiles for free.
+  for (let py = 0; py < GRAIN_PX; py += 2) {
+    for (let px = 0; px < GRAIN_PX; px += 2) {
+      const h = hash3(px, py, 5)
+      if (h > 0.93) {
+        ctx.fillStyle = `rgba(255,245,235,${(h - 0.93) * 1.3})`
+        ctx.fillRect(px, py, 2, 2)
+      } else if (h < 0.1) {
+        ctx.fillStyle = `rgba(0,0,0,${0.07 + h * 0.9})`
+        ctx.fillRect(px, py, 2, 2)
+      }
+    }
+  }
+
+  // Fractures, drawn three times across the tile edge so they wrap cleanly.
+  ctx.lineCap = 'round'
+  for (let c = 0; c < 6; c++) {
+    let x = hash2(c, 11) * GRAIN_PX
+    let y = hash2(c, 12) * GRAIN_PX
+    const points: [number, number][] = [[x, y]]
+    let heading = hash2(c, 13) * Math.PI * 2
+    for (let s = 0; s < 6; s++) {
+      heading += (hash3(c, s, 14) - 0.5) * 1.4
+      x += Math.cos(heading) * 9
+      y += Math.sin(heading) * 9
+      points.push([x, y])
+    }
+    for (const ox of [-GRAIN_PX, 0, GRAIN_PX]) {
+      for (const oy of [-GRAIN_PX, 0, GRAIN_PX]) {
+        ctx.beginPath()
+        points.forEach(([px, py], k) => (k === 0 ? ctx.moveTo(px + ox, py + oy) : ctx.lineTo(px + ox, py + oy)))
+        ctx.strokeStyle = 'rgba(0,0,0,0.38)'
+        ctx.lineWidth = 1.6
+        ctx.stroke()
+        ctx.beginPath()
+        points.forEach(([px, py], k) => (k === 0 ? ctx.moveTo(px + ox, py + oy - 1) : ctx.lineTo(px + ox, py + oy - 1)))
+        ctx.strokeStyle = 'rgba(255,240,225,0.08)'
+        ctx.lineWidth = 0.8
+        ctx.stroke()
+      }
+    }
+  }
+  return canvas
+}
+
+function drawGrain(frame: DescentFrame, offset: number): void {
+  const { ctx } = frame
+  if (!grainPatterns.has(ctx)) {
+    grainTile ??= buildGrainTile()
+    grainPatterns.set(ctx, ctx.createPattern(grainTile, 'repeat'))
+  }
+  const pattern = grainPatterns.get(ctx)
+  if (!pattern || typeof DOMMatrix === 'undefined') return
+  const scale = GRAIN_WORLD / GRAIN_PX
+  pattern.setTransform(new DOMMatrix([scale, 0, 0, scale, offset, offset * 0.37]))
+  ctx.fillStyle = pattern
+  ctx.fillRect(frame.viewLeft - 2, frame.viewTop - 2, frame.viewRight - frame.viewLeft + 4, frame.viewBottom - frame.viewTop + 4)
+}
+
+/**
+ * Darken the mass with distance from its surface.
+ *
+ * A gradient across the screen cannot follow a surface with spires in it, so
+ * the profile itself is laid down again a few units deeper, three times, each
+ * a translucent shadow. The lit skin of the rock stays bright and the bulk
+ * behind it falls away into dark, which is what gives a cross-section depth
+ * instead of a uniform grey fill.
+ */
+function drawDepthShade(frame: DescentFrame, profile: number[], roof: boolean): void {
+  const { ctx, palette } = frame
+  const direction = roof ? -1 : 1
+  const from = Math.max(0, Math.floor((frame.viewLeft - 4) / TERRAIN_STEP))
+  const to = Math.min(profile.length - 1, Math.ceil((frame.viewRight + 4) / TERRAIN_STEP))
+  const cap = roof ? -200 : WORLD_HEIGHT + 200
+  ctx.fillStyle = css(palette.rockDark, 0.3)
+  for (const depth of [2.4, 5.5, 10]) {
+    ctx.beginPath()
+    ctx.moveTo(from * TERRAIN_STEP, cap)
+    for (let i = from; i <= to; i += 2) ctx.lineTo(i * TERRAIN_STEP, (profile[i] ?? 0) + direction * depth)
+    ctx.lineTo(to * TERRAIN_STEP, (profile[to] ?? 0) + direction * depth)
+    ctx.lineTo(to * TERRAIN_STEP, cap)
+    ctx.closePath()
+    ctx.fill()
+  }
 }

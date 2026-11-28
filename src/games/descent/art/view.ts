@@ -326,27 +326,32 @@ export function updateCamera(camera: Camera, state: DescentState, dt: number): v
   const wide = state.holding || state.surveying
   camera.angle = damp(camera.angle, wide ? 0 : -state.ship.angle * 0.12, 6, dt)
 
+  // SURVEY stops the clock, so its pull-back can be quick without costing the
+  // pilot anything; the hold overview eases out more gently.
+  const pull = state.surveying ? 8 : 4
   if (wide) {
-    camera.fitW = damp(camera.fitW, overview.fitW, 4, dt)
-    camera.fitH = damp(camera.fitH, overview.fitH, 4, dt)
-    camera.x = damp(camera.x, overview.x, 4, dt)
-    camera.y = damp(camera.y, overview.y, 4, dt)
-    camera.anchor = damp(camera.anchor, overview.anchor, 4, dt)
+    camera.fitW = damp(camera.fitW, overview.fitW, pull, dt)
+    camera.fitH = damp(camera.fitH, overview.fitH, pull, dt)
+    camera.x = damp(camera.x, overview.x, pull, dt)
+    camera.y = damp(camera.y, overview.y, pull, dt)
+    camera.anchor = damp(camera.anchor, overview.anchor, pull, dt)
     return
   }
 
   const clearance = altitude(state)
-  const framed = clamp(clearance * 1.3 + 13, 17, 44)
-  camera.fitH = damp(camera.fitH, framed, 3, dt)
-  camera.fitW = damp(camera.fitW, framed * 0.8, 3, dt)
-  camera.anchor = damp(camera.anchor, 0.4, 3, dt)
+  // High up the zoom stays wide enough to keep a pad or two in frame; it only
+  // closes in for the last stretch of an approach.
+  const framed = clamp(clearance * 1.4 + 14, 18, 52)
+  camera.fitH = damp(camera.fitH, framed, 4.5, dt)
+  camera.fitW = damp(camera.fitW, framed * 0.8, 4.5, dt)
+  camera.anchor = damp(camera.anchor, 0.36, 4.5, dt)
 
   // Lead the camera slightly into the direction of travel, and drop it so the
   // ground the drone is heading for is on screen before it is needed.
   const leadX = clamp(state.ship.vx * 0.5, -5, 5)
   const leadY = clamp(state.ship.vy * 0.35, -3, 4)
-  camera.x = damp(camera.x, state.ship.x + leadX, 5, dt)
-  camera.y = damp(camera.y, state.ship.y + leadY, 5, dt)
+  camera.x = damp(camera.x, state.ship.x + leadX, 6, dt)
+  camera.y = damp(camera.y, state.ship.y + leadY, 6, dt)
 }
 
 /** How hard the exhaust is currently blasting the rock, for the renderer. */

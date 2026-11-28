@@ -164,3 +164,86 @@ describe('DESCENT playability', () => {
     }
   })
 })
+
+/**
+ * A capable pilot: flies low and direct, clearing only the rock in its way, the
+ * way a practised human does. `aim` is its misjudgement of the pad centre.
+ */
+function efficientPilot(state: DescentState, multiplier: number, aim: number): DescentInput {
+  const ship = state.ship
+  const input: DescentInput = {
+    rotateLeft: false, rotateRight: false, thrust: false, survey: false, hardBurn: false,
+  }
+  const pad = state.terrain.pads.find((p) => p.multiplier === multiplier)
+  if (!pad) return input
+  const padX = (pad.left + pad.right) / 2 + aim
+  const dx = padX - ship.x
+  const linedUp = Math.abs(dx) < 0.4
+  const desiredVx = clamp(dx * 0.9, -5, 5)
+  const desiredAngle = linedUp && Math.abs(ship.vx) < 0.4 ? 0 : clamp((desiredVx - ship.vx) * 0.2, -0.45, 0.45)
+  const control = (desiredAngle - ship.angle) * 5
+  if (control > 0.08) input.rotateRight = true
+  else if (control < -0.08) input.rotateLeft = true
+  let peak = Infinity
+  for (let x = Math.min(ship.x, padX); x <= Math.max(ship.x, padX); x += 0.5) {
+    peak = Math.min(peak, terrainHeightAt(state.terrain, x))
+  }
+  const clearance = peak - (ship.y + SHIP_RADIUS)
+  const abovePad = pad.y - (ship.y + SHIP_RADIUS)
+  const desiredVy = linedUp || Math.abs(dx) < 1
+    ? clamp(0.6 + abovePad * 0.35, 0.6, 3.2)
+    : clamp((clearance - 4) * 0.7, -2.5, 4)
+  if (ship.vy > desiredVy && Math.abs(ship.angle) < 0.8) input.thrust = true
+  return input
+}
+
+function expedition(seed: number, choose: (state: DescentState) => number) {
+  const rng = createRng(seed)
+  const state = released(createState(rng, seed))
+  const aims = createRng(seed * 31 + 7)
+  const fuelAfter: number[] = []
+  for (let cavern = 0; cavern < 40; cavern++) {
+    const multiplier = choose(state)
+    const aim = aims.range(-0.5, 0.5)
+    for (let i = 0; i < 60 / DT && state.phase === 'flying'; i++) {
+      step(state, efficientPilot(state, multiplier, aim), DT, rng)
+    }
+    if (state.phase !== 'landed') break
+    fuelAfter.push(state.fuel)
+    nextCavern(state, rng)
+    released(state)
+  }
+  return { score: state.score, caverns: state.cavern, fuelAfter }
+}
+
+/** Nearest pad, with the richer ones treated as closer while the tank allows. */
+function readTheCave(state: DescentState): number {
+  let best = 1
+  let bestCost = Infinity
+  for (const pad of state.terrain.pads) {
+    const distance = Math.abs((pad.left + pad.right) / 2 - state.ship.x)
+    const cost = distance / (state.fuel > 45 ? Math.sqrt(pad.multiplier) : 1)
+    if (cost < bestCost) {
+      bestCost = cost
+      best = pad.multiplier
+    }
+  }
+  return best
+}
+
+describe('DESCENT fuel clock', () => {
+  it('landing only on the x1 depot still starves, and loses to reading the cave', () => {
+    let safeScore = 0
+    let mixedScore = 0
+    for (let seed = 0; seed < 8; seed++) {
+      const safe = expedition(seed, () => 1)
+      // Even a perfect diet of depots runs the tank down: the middle of a run
+      // has to carry pressure, not just its end.
+      expect(safe.caverns).toBeLessThan(25)
+      expect(Math.min(...safe.fuelAfter.slice(3, 10))).toBeLessThan(70)
+      safeScore += safe.score
+      mixedScore += expedition(seed, readTheCave).score
+    }
+    expect(mixedScore).toBeGreaterThan(safeScore * 1.5)
+  })
+})

@@ -71,6 +71,16 @@ export const PAD_LIP = 0.12
 
 /** Above this upward speed, touching the roof is a wreck rather than a scrape. */
 export const CEILING_SAFE_SPEED = 4
+/**
+ * The main engine's climb governor. On THRUST alone the drone never rises
+ * faster than this, which is below CEILING_SAFE_SPEED: a new pilot who holds
+ * the big button and forgets to let go scrapes along the roof instead of
+ * dying on it. Only a HARD BURN can drive the drone up into rock hard enough
+ * to break it — the roof is a threat you choose, not one you stumble into.
+ */
+export const MAX_CLIMB = 3
+/** How quickly the governor bleeds off a climb left over from a hard burn. */
+export const GOVERNOR_BRAKE = 14
 /** How far below the roof each cavern starts, and how fast it drops when let go. */
 export const SPAWN_DEPTH = 5
 export const RELEASE_DROP = 1.2
@@ -79,9 +89,9 @@ export const GROUND_EFFECT_HEIGHT = 4.5
 export const GROUND_EFFECT_BOOST = 0.16
 
 /** Fuel returned by a landing, before the quality and perfection bonuses. */
-export const REFUEL_BASE = 22
-export const REFUEL_QUALITY = 26
-export const REFUEL_PERFECT = 16
+export const REFUEL_BASE = 16
+export const REFUEL_QUALITY = 20
+export const REFUEL_PERFECT = 12
 /**
  * How much of a landing's fuel actually makes it into the tanks, per cavern.
  *
@@ -91,8 +101,8 @@ export const REFUEL_PERFECT = 16
  * This is the clock, and it is one the player can hear ticking — the tank comes
  * back less full every time.
  */
-export const REFUEL_DECAY = 0.05
-export const REFUEL_FLOOR = 0.3
+export const REFUEL_DECAY = 0.06
+export const REFUEL_FLOOR = 0.2
 
 /**
  * Fuel recovered also depends on the pad. The wide x1 is a depot; the x8 is a
@@ -101,7 +111,7 @@ export const REFUEL_FLOOR = 0.3
  * right pad depends on the tank: flush, go for points; running low, go home.
  */
 export function padRefuel(multiplier: number): number {
-  return multiplier >= 8 ? 0.65 : multiplier >= 3 ? 1 : 1.35
+  return multiplier >= 8 ? 0.55 : multiplier >= 3 ? 0.85 : 1.15
 }
 
 /** The cave never pinches tighter than this between roof and floor. */
@@ -163,6 +173,11 @@ export interface DescentState {
    * touches a control, so every cave starts with a moment to read it.
    */
   holding: boolean
+  /**
+   * A hold is released only by a fresh press. A finger still on THRUST from the
+   * last landing (or SPACE from the start screen) must not skip the overview.
+   */
+  holdArmed: boolean
   /** Set on the frame a landing or wreck resolves, for the shell to react to. */
   lastLanding: LandingResult | undefined
   crash: CrashCause | undefined
@@ -405,6 +420,7 @@ export function createState(rng: Rng, seed: number): DescentState {
     cavern: 0,
     phase: 'flying',
     holding: true,
+    holdArmed: false,
     lastLanding: undefined,
     crash: undefined,
     endedDry: false,
@@ -437,6 +453,7 @@ export function nextCavern(state: DescentState, rng: Rng): void {
   state.ship = spawnShip(rng, state.terrain)
   state.phase = 'flying'
   state.holding = true
+  state.holdArmed = false
   state.restingFor = 0
   state.lastLanding = undefined
 }
@@ -472,13 +489,20 @@ export function step(
   const steer = (input.rotateRight ? 1 : 0) - (input.rotateLeft ? 1 : 0)
 
   if (state.holding) {
-    if (steer === 0 && !input.thrust && !input.hardBurn) return events
+    const touching = steer !== 0 || input.thrust || input.hardBurn
+    if (!touching) state.holdArmed = true
+    if (!touching || !state.holdArmed) return events
     state.holding = false
     events.released = true
     // The hoist lets go: the drone starts falling, so a pilot who presses and
     // holds THRUST first brakes the drop instead of rocketing into the roof.
     ship.vy = RELEASE_DROP
   }
+
+  // SURVEY stops the clock. It is a planning tool, and on a phone it sits under
+  // the same thumb as THRUST, so a survey that let the drone keep falling was a
+  // survey nobody could afford to use.
+  if (input.survey) return events
 
   state.elapsed += dt
 
@@ -522,6 +546,9 @@ export function step(
   }
 
   ship.vy += GRAVITY * dt
+  if (!input.hardBurn && ship.vy < -MAX_CLIMB) {
+    ship.vy = Math.min(-MAX_CLIMB, ship.vy + GOVERNOR_BRAKE * dt)
+  }
   ship.x += ship.vx * dt
   ship.y += ship.vy * dt
 

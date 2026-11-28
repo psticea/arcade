@@ -47,12 +47,17 @@ export function drawLander(frame: DescentFrame, state: DescentState, hardBurn: b
 
   // Holding station: a slow bob on an idling engine, so it reads as hovering.
   const bob = state.holding ? Math.sin(view.time * 2.2) * 0.12 : 0
+  // Zoomed out to the whole cave the drone is a few pixels across, so it is
+  // drawn larger, like a map marker, and eases back to true size as the
+  // camera closes in. Purely visual: the collision shape never changes.
+  const size = clamp(10 / frame.scale, 1, 2.4)
 
   ctx.save()
   ctx.translate(ship.x, ship.y + bob)
   ctx.rotate(ship.angle)
+  ctx.scale(size, size)
 
-  drawExhaust(frame, state, hardBurn, state.holding ? 0.32 : ship.throttle, bob)
+  drawExhaust(frame, state, hardBurn, state.holding ? 0.32 : ship.throttle, bob, size)
   drawLegs(frame, view.legs, false)
 
   // --- Pressure hull ----------------------------------------------------------
@@ -109,6 +114,7 @@ export function drawLander(frame: DescentFrame, state: DescentState, hardBurn: b
     glow.save()
     glow.translate(ship.x, ship.y + bob)
     glow.rotate(ship.angle)
+    glow.scale(size, size)
     glow.beginPath()
     glow.arc(0, -SHIP_RADIUS * 1.15, 0.34, 0, Math.PI * 2)
     glow.fillStyle = css(beacon, 0.7)
@@ -121,7 +127,7 @@ export function drawLander(frame: DescentFrame, state: DescentState, hardBurn: b
   // Zoomed out, a twenty-pixel drone vanishes into the rock. A thin ring keeps
   // it findable at a glance without becoming another thing to read.
   if (frame.scale < 10) {
-    const radius = 15 / frame.scale
+    const radius = Math.max(15, 11 * size) / frame.scale
     const pulse = 0.5 + Math.sin(view.time * 3.2) * 0.2
     ctx.strokeStyle = css(LAMP, pulse)
     ctx.lineWidth = 1.5 / frame.scale
@@ -183,6 +189,7 @@ function drawExhaust(
   hardBurn: boolean,
   throttle: number,
   bob: number,
+  size: number,
 ): void {
   const { ctx, view } = frame
   const { ship, fuel } = state
@@ -222,6 +229,7 @@ function drawExhaust(
   glow.save()
   glow.translate(state.ship.x, state.ship.y + bob)
   glow.rotate(state.ship.angle)
+  glow.scale(size, size)
   glow.beginPath()
   glow.moveTo(-0.3, root)
   glow.quadraticCurveTo(-0.12, root + reach * 0.7, 0, root + reach * 1.1)

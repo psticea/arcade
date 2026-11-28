@@ -8,6 +8,7 @@ import {
   LEG_SPREAD,
   LEVEL_RATE,
   MAX_SAFE_SPEED,
+  MAX_CLIMB,
   MAX_SAFE_TILT,
   MAX_TILT,
   MIN_CLEARANCE,
@@ -179,18 +180,58 @@ describe('DESCENT flight model', () => {
     expect(state.ship.angle).toBeCloseTo(MAX_TILT, 6)
   })
 
-  it('a pilot who holds THRUST from the first frame has time to react', () => {
+  it('a pilot who holds THRUST and never lets go scrapes the roof, never dies on it', () => {
     // The first thing a new player does is press the big button and keep it
-    // pressed. That must not hit the roof before they can see it coming.
+    // pressed. The climb governor keeps that below the roof's breaking speed.
     for (let seed = 0; seed < 12; seed++) {
       const rng = createRng(seed)
       const state = createState(rng, seed)
-      for (let cavern = 0; cavern < 4; cavern++) {
+      for (let cavern = 0; cavern < 6; cavern++) {
         if (cavern > 0) nextCavern(state, rng)
-        run(state, 1.2, { ...IDLE, thrust: true })
+        step(state, IDLE, DT, rng)
+        let scraped = false
+        for (let i = 0; i < Math.round(8 / DT); i++) {
+          scraped = step(state, { ...IDLE, thrust: true }, DT, rng).scraped === true || scraped
+          expect(state.ship.vy).toBeGreaterThanOrEqual(-MAX_CLIMB - 1e-9)
+        }
+        expect(state.holding).toBe(false)
+        expect(scraped).toBe(true)
         expect(state.phase).toBe('flying')
+        state.fuel = FUEL_CAPACITY
       }
     }
+  })
+
+  it('a hard burn can still drive the drone into the roof hard enough to break it', () => {
+    const rng = createRng(4)
+    const state = released(createState(rng, 4))
+    run(state, 4, { ...IDLE, hardBurn: true })
+    expect(state.phase).toBe('wrecked')
+    expect(state.crash).toBe('roof')
+  })
+
+  it('a finger still down from the last cavern does not release the next hold', () => {
+    const rng = createRng(5)
+    const state = createState(rng, 5)
+    run(state, 1, { ...IDLE, thrust: true, rotateLeft: true })
+    expect(state.holding).toBe(true)
+    step(state, IDLE, DT, rng)
+    expect(step(state, { ...IDLE, thrust: true }, DT, rng).released).toBe(true)
+
+    nextCavern(state, rng)
+    run(state, 1, { ...IDLE, thrust: true })
+    expect(state.holding).toBe(true)
+  })
+
+  it('SURVEY stops the clock in flight', () => {
+    const state = released(createState(createRng(6), 6))
+    run(state, 0.5)
+    const before = JSON.stringify(state.ship)
+    const fuel = state.fuel
+    run(state, 2, { ...IDLE, survey: true, thrust: true })
+    expect(JSON.stringify(state.ship)).toBe(before)
+    expect(state.fuel).toBe(fuel)
+    expect(state.surveying).toBe(true)
   })
 
   it('holds station until the pilot first touches a control', () => {

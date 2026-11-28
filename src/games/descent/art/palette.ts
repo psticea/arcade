@@ -21,16 +21,16 @@ const ROCK: Stop[] = [
   { at: 0, color: [138, 148, 166] },
   { at: 3, color: [146, 136, 140] },
   { at: 6, color: [158, 124, 112] },
-  { at: 10, color: [168, 112, 94] },
-  { at: 16, color: [150, 92, 82] },
+  { at: 10, color: [184, 112, 84] },
+  { at: 16, color: [176, 96, 78] },
 ]
 
 /** Rock deep in the mass. Never pure black: the cave still has to read as a place. */
 const ROCK_DARK: Stop[] = [
   { at: 0, color: [30, 36, 50] },
   { at: 6, color: [36, 30, 38] },
-  { at: 12, color: [42, 26, 28] },
-  { at: 16, color: [38, 22, 24] },
+  { at: 12, color: [36, 20, 24] },
+  { at: 16, color: [30, 16, 22] },
 ]
 
 /** The lit arris along the top of every rock mass. */
@@ -45,8 +45,8 @@ const ROCK_RIM: Stop[] = [
 const HAZE: Stop[] = [
   { at: 0, color: [44, 56, 82] },
   { at: 5, color: [52, 46, 66] },
-  { at: 10, color: [60, 40, 48] },
-  { at: 16, color: [50, 32, 38] },
+  { at: 10, color: [58, 36, 52] },
+  { at: 16, color: [50, 28, 48] },
 ]
 
 /**
@@ -59,8 +59,8 @@ const HAZE: Stop[] = [
 const AMBIENT: Stop[] = [
   { at: 0, color: [132, 142, 170] },
   { at: 4, color: [130, 122, 150] },
-  { at: 9, color: [128, 106, 118] },
-  { at: 16, color: [116, 92, 100] },
+  { at: 9, color: [138, 112, 120] },
+  { at: 16, color: [132, 102, 112] },
 ]
 
 /** Mineral seams. The only saturated colour in the rock, and it shifts by depth. */

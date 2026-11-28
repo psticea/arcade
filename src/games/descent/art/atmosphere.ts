@@ -1,5 +1,5 @@
 import { clamp, formatScore } from '../../../lib/math.ts'
-import { FUEL_CAPACITY, type DescentState } from '../simulation.ts'
+import { FUEL_CAPACITY, WORLD_HEIGHT, WORLD_WIDTH, padRefuel, type DescentState } from '../simulation.ts'
 import {
   APPROACH_FAIR,
   APPROACH_GOOD,
@@ -144,7 +144,7 @@ export function drawPadLabels(frame: DescentFrame, state: DescentState, camera: 
   ctx.save()
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
-  ctx.font = `700 13px ${DISPLAY_FONT}`
+  ctx.font = `700 16px ${DISPLAY_FONT}`
   const placed: { x: number; y: number }[] = []
 
   for (const pad of state.terrain.pads) {
@@ -152,13 +152,15 @@ export function drawPadLabels(frame: DescentFrame, state: DescentState, camera: 
     const colour = tierColour(pad.multiplier)
     const label = `×${pad.multiplier}`
     toScreen(camera, centre, pad.y, point)
-    const onScreen = point.x > 8 && point.x < frame.width - 8
-      && point.y > frame.insetTop && point.y < frame.height - 8
+    // A deck whose label would land behind the thumb controls counts as off
+    // screen, so it gets an edge marker instead of hiding under a button.
+    const onScreen = point.x > 24 && point.x < frame.width - 24
+      && point.y > frame.insetTop && point.y + 32 < frame.height - frame.insetBottom + 10
 
     if (onScreen) {
-      const y = point.y + 18
+      const y = point.y + 20
       ctx.fillStyle = 'rgba(6,7,14,0.72)'
-      pill(ctx, point.x, y, 38, 20)
+      pill(ctx, point.x, y, 46, 24)
       ctx.fill()
       ctx.strokeStyle = css(colour, 0.7)
       ctx.lineWidth = 1
@@ -172,10 +174,10 @@ export function drawPadLabels(frame: DescentFrame, state: DescentState, camera: 
     const edge = edgePoint(rect, cx, cy, angle)
     // Two pads in the same direction would stack their markers into one smudge.
     for (const other of placed) {
-      if (Math.abs(other.x - edge.x) < 64 && Math.abs(other.y - edge.y) < 34) {
+      if (Math.abs(other.x - edge.x) < 70 && Math.abs(other.y - edge.y) < 38) {
         const onSide = edge.x <= rect.left + 1 || edge.x >= rect.right - 1
-        if (onSide) edge.y = other.y + (edge.y >= other.y ? 36 : -36)
-        else edge.x = other.x + (edge.x >= other.x ? 70 : -70)
+        if (onSide) edge.y = other.y + (edge.y >= other.y ? 40 : -40)
+        else edge.x = other.x + (edge.x >= other.x ? 76 : -76)
       }
     }
     placed.push({ x: edge.x, y: edge.y })
@@ -184,22 +186,94 @@ export function drawPadLabels(frame: DescentFrame, state: DescentState, camera: 
     ctx.rotate(angle)
     ctx.fillStyle = css(colour, 0.9)
     ctx.beginPath()
-    ctx.moveTo(10, 0)
-    ctx.lineTo(-4, -8)
+    ctx.moveTo(12, 0)
+    ctx.lineTo(-5, -10)
     ctx.lineTo(-1, 0)
-    ctx.lineTo(-4, 8)
+    ctx.lineTo(-5, 10)
     ctx.closePath()
     ctx.fill()
     ctx.restore()
 
-    const lx = edge.x - Math.cos(angle) * 26
-    const ly = edge.y - Math.sin(angle) * 26
-    ctx.fillStyle = 'rgba(6,7,14,0.6)'
-    pill(ctx, lx, ly, 34, 18)
+    const lx = edge.x - Math.cos(angle) * 32
+    const ly = edge.y - Math.sin(angle) * 32
+    ctx.fillStyle = 'rgba(6,7,14,0.66)'
+    pill(ctx, lx, ly, 44, 22)
     ctx.fill()
     ctx.fillStyle = css(colour)
     ctx.fillText(label, lx, ly + 0.5)
   }
+  ctx.restore()
+}
+
+/**
+ * The pad legend, shown under the cave while the drone holds at the top.
+ *
+ * Points are written on the pads; what they cost is not. The x1 refuels best
+ * and the x8 worst, which is the half of the choice a player cannot see — so
+ * on a portrait phone, where the whole cave fits in a strip with half the
+ * screen spare below it, that space spells the trade out once per cavern.
+ */
+function drawPadLegend(
+  frame: DescentFrame,
+  state: DescentState,
+  camera: WorldCamera,
+  rect: { left: number; right: number; top: number; bottom: number },
+): void {
+  const { ctx } = frame
+  toScreen(camera, WORLD_WIDTH / 2, WORLD_HEIGHT, point)
+  const top = point.y + 18
+  const cardH = 78
+  if (top + cardH > rect.bottom - 6) return
+
+  const gap = 10
+  const cardW = Math.min(120, (frame.width - 32 - gap * 2) / 3)
+  const startX = frame.width / 2 - (cardW * 3 + gap * 2) / 2
+  const tiers = [...state.terrain.pads].sort((a, b) => a.multiplier - b.multiplier)
+  const fade = clamp(frame.view.time * 2, 0, 1)
+
+  ctx.save()
+  ctx.globalAlpha = fade
+  tiers.forEach((pad, i) => {
+    const colour = tierColour(pad.multiplier)
+    const x = startX + i * (cardW + gap)
+    const mid = x + cardW / 2
+
+    ctx.beginPath()
+    const r = 10
+    ctx.moveTo(x + r, top)
+    ctx.arcTo(x + cardW, top, x + cardW, top + cardH, r)
+    ctx.arcTo(x + cardW, top + cardH, x, top + cardH, r)
+    ctx.arcTo(x, top + cardH, x, top, r)
+    ctx.arcTo(x, top, x + cardW, top, r)
+    ctx.closePath()
+    ctx.fillStyle = 'rgba(6,7,14,0.72)'
+    ctx.fill()
+    ctx.strokeStyle = css(colour, 0.55)
+    ctx.lineWidth = 1
+    ctx.stroke()
+
+    ctx.fillStyle = css(colour)
+    ctx.font = `900 22px ${DISPLAY_FONT}`
+    ctx.fillText(`×${pad.multiplier}`, mid, top + 22)
+
+    ctx.font = `700 10px ${DISPLAY_FONT}`
+    ctx.fillStyle = css(LAMP, 0.55)
+    ctx.fillText(pad.multiplier >= 8 ? 'NARROW' : pad.multiplier >= 3 ? 'MEDIUM' : 'WIDE', mid, top + 44)
+
+    // Fuel returned, as pips: three for the depot, one for the chasm.
+    const refuel = padRefuel(pad.multiplier)
+    const pips = refuel >= 1.1 ? 3 : refuel >= 0.8 ? 2 : 1
+    ctx.fillStyle = css(LAMP, 0.55)
+    ctx.textAlign = 'right'
+    ctx.fillText('FUEL', mid - 4, top + 63)
+    ctx.textAlign = 'center'
+    for (let p = 0; p < 3; p++) {
+      ctx.beginPath()
+      ctx.arc(mid + 9 + p * 10, top + 62.5, 3.2, 0, Math.PI * 2)
+      ctx.fillStyle = p < pips ? css(EXHAUST) : 'rgba(255,255,255,0.14)'
+      ctx.fill()
+    }
+  })
   ctx.restore()
 }
 
@@ -238,7 +312,15 @@ export function drawCallouts(
     const pulse = 0.6 + Math.sin(view.time * 3.4) * 0.3
     ctx.font = `700 ${small ? 14 : 16}px ${DISPLAY_FONT}`
     ctx.fillStyle = css(LAMP, pulse)
-    ctx.fillText(touch ? 'TAP THRUST TO DROP' : 'PRESS ↑ TO DROP', cx, airY + (small ? 12 : 16))
+    ctx.fillText(touch ? 'PRESS THRUST TO DROP' : 'PRESS ↑ TO DROP', cx, airY + (small ? 12 : 16))
+
+    drawPadLegend(frame, state, camera, rect)
+  }
+
+  if (state.surveying && !state.holding && state.phase === 'flying') {
+    ctx.font = `700 ${small ? 12 : 14}px ${DISPLAY_FONT}`
+    ctx.fillStyle = css(LAMP, 0.7)
+    ctx.fillText('SURVEY · TIME STOPPED', cx, rect.top + 24)
   }
 
   if (state.phase === 'flying' && !state.holding && state.fuel <= 0) {

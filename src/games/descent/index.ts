@@ -78,20 +78,32 @@ const descent: GameModule = {
     let hardBurn = false
     let thrustDrone: DroneHandle | undefined
     let beepTimer = 0
+    let sinceScrape = 1
     let lowFuelWarned = 0
 
     const renderOptions: RenderOptions = {
       hardBurn: false, touch, insetTop: 0, insetBottom: 0, lampBoost: 1, sideControls: false,
     }
     // Keep the shot clear of the HUD at the top and, on a phone, of the thumb
-    // controls in the bottom corners, so a pad is never framed under a button.
+    // controls, so a pad is never framed under a button. The right-hand stack
+    // (SURVEY, BURN, THRUST) is the tallest thing on screen; its real top edge
+    // is measured rather than guessed, because its size changes with the
+    // viewport and a guess that is 50 px short hides a pad behind SURVEY.
+    const CONTROLS_FALLBACK = 268
+    const controlsInset = (): number => {
+      const stack = canvas.parentElement?.querySelector('.touch-power')
+      if (!stack) return CONTROLS_FALLBACK
+      const top = stack.getBoundingClientRect().top - canvas.getBoundingClientRect().top
+      return Math.max(120, size.height - top + 14)
+    }
+    let sinceMeasure = 0
     const layout = () => {
       const compact = size.width <= 560
       const shortLandscape = size.height <= 460 && size.width > size.height
       // A short landscape phone keeps its controls in the side corners, so the
       // cave can use nearly the full height between them.
       renderOptions.insetTop = shortLandscape ? 56 : compact ? 82 : 96
-      renderOptions.insetBottom = shortLandscape ? 20 : touch ? 200 : 12
+      renderOptions.insetBottom = shortLandscape ? 20 : touch ? controlsInset() : 12
       renderOptions.lampBoost = touch || compact ? 1.3 : 1.1
       renderOptions.sideControls = touch && shortLandscape
     }
@@ -141,7 +153,7 @@ const descent: GameModule = {
 
     /** Radar-altimeter pips over a pad: faster as it nears, pitched by approach. */
     const altimeter = (dt: number) => {
-      if (state.holding || !padAt(state.terrain, state.ship.x)) {
+      if (state.holding || state.surveying || !padAt(state.terrain, state.ship.x)) {
         beepTimer = 0
         return
       }
@@ -177,6 +189,12 @@ const descent: GameModule = {
       step(dt) {
         if (finished) return
         input.beginFrame(dt)
+        // The touch controls mount after the game does, and move on rotation.
+        sinceMeasure += dt
+        if (touch && sinceMeasure > 0.5) {
+          sinceMeasure = 0
+          layout()
+        }
         if (!juice.update(dt)) {
           input.endFrame()
           return
@@ -230,9 +248,13 @@ const descent: GameModule = {
         fuelWarnings()
         altimeter(dt)
 
-        if (events.scraped) {
-          juice.addTrauma(TRAUMA_SMALL * 0.7)
-          audio.noise(0.12, 0.16, 1400)
+        // A drone held against the roof scrapes every step; sound it as a grind,
+        // not a hundred and twenty impacts a second.
+        sinceScrape += dt
+        if (events.scraped && sinceScrape > 0.22) {
+          sinceScrape = 0
+          juice.addTrauma(TRAUMA_SMALL * 0.5)
+          audio.noise(0.12, 0.14, 1400)
         }
 
         if (events.bumped) {
