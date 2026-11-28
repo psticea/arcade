@@ -21,43 +21,54 @@ interface Props {
  * and the plunger charge behave the same as on a keyboard.
  */
 export function TouchControls({ keys, actionLabel, tapAnywhere, layout, labels, onPause }: Props) {
-  const heldRef = useRef(new Set<ArcadeKey>())
+  // Which key each finger is holding. Tracking per pointer is what makes two
+  // thumbs work: lifting one must release only its own key, never the other's.
+  const pointersRef = useRef(new Map<number, ArcadeKey>())
+
+  const releasePointer = useCallback((pointerId: number) => {
+    const pointers = pointersRef.current
+    const key = pointers.get(pointerId)
+    if (key === undefined) return
+    pointers.delete(pointerId)
+    for (const other of pointers.values()) if (other === key) return
+    releaseKey(key)
+  }, [])
 
   // A finger lifted outside its button would otherwise leave the key stuck down.
   useEffect(() => {
+    const onPointerEnd = (event: PointerEvent) => releasePointer(event.pointerId)
     const releaseAll = () => {
-      for (const key of heldRef.current) releaseKey(key)
-      heldRef.current.clear()
+      for (const pointerId of [...pointersRef.current.keys()]) releasePointer(pointerId)
     }
-    window.addEventListener('pointerup', releaseAll)
-    window.addEventListener('pointercancel', releaseAll)
+    window.addEventListener('pointerup', onPointerEnd)
+    window.addEventListener('pointercancel', onPointerEnd)
     window.addEventListener('blur', releaseAll)
     return () => {
       releaseAll()
-      window.removeEventListener('pointerup', releaseAll)
-      window.removeEventListener('pointercancel', releaseAll)
+      window.removeEventListener('pointerup', onPointerEnd)
+      window.removeEventListener('pointercancel', onPointerEnd)
       window.removeEventListener('blur', releaseAll)
     }
-  }, [])
+  }, [releasePointer])
 
   const bind = useCallback((key: ArcadeKey) => ({
     onPointerDown: (event: React.PointerEvent) => {
       event.preventDefault()
-      if (heldRef.current.has(key)) return
-      heldRef.current.add(key)
+      const pointers = pointersRef.current
+      if (pointers.has(event.pointerId)) return
+      // A second finger on a key that is already down is still a new press
+      // (BALLAST's two-thumb double flip), so re-arm the edge.
+      if ([...pointers.values()].includes(key)) releaseKey(key)
+      pointers.set(event.pointerId, key)
       holdKey(key)
     },
     onPointerUp: (event: React.PointerEvent) => {
       event.preventDefault()
-      if (!heldRef.current.delete(key)) return
-      releaseKey(key)
+      releasePointer(event.pointerId)
     },
-    onPointerLeave: () => {
-      if (!heldRef.current.delete(key)) return
-      releaseKey(key)
-    },
+    onPointerLeave: (event: React.PointerEvent) => releasePointer(event.pointerId),
     onContextMenu: (event: React.MouseEvent) => event.preventDefault(),
-  }), [])
+  }), [releasePointer])
 
   const uses = (key: ArcadeKey) => keys.includes(key)
 
