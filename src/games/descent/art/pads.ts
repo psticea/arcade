@@ -1,8 +1,9 @@
-import { approachQuality, padAt, type DescentState, type Pad } from '../simulation.ts'
+import { approachQuality, padAt, padFuelPips, type DescentState, type Pad } from '../simulation.ts'
 import {
   APPROACH_GOOD,
   EXHAUST,
   HULL_BRASS,
+  HULL_DARK,
   HULL_INK,
   LAMP,
   approachColour,
@@ -12,7 +13,7 @@ import {
   type Rgb,
 } from './palette.ts'
 import type { DescentFrame } from './frame.ts'
-import { stampGlow } from './sprites.ts'
+import { beamSprite, stampGlow } from './sprites.ts'
 
 /**
  * Landing pads.
@@ -63,22 +64,20 @@ function drawPad(
     ? 'good'
     : quality > 0.66 ? 'good' : quality > 0.33 ? 'fair' : 'bad'
 
-  // --- Light column -----------------------------------------------------------
-  const shimmer = 0.85 + Math.sin(view.time * 1.7 + pad.multiplier) * 0.15
-  const column = light.createLinearGradient(0, pad.y - BEAM, 0, pad.y)
-  column.addColorStop(0, css(tier, 0))
-  column.addColorStop(0.7, css(tier, 0.18 * shimmer))
-  column.addColorStop(1, css(tier, 0.44 * shimmer))
-  light.fillStyle = column
-  light.fillRect(pad.left - 0.6, pad.y - BEAM, width + 1.2, BEAM)
+  // --- Light column (cached sprite: zero per-frame gradient allocations) ------
+  const shimmer = frame.reducedMotion ? 0.92 : 0.85 + Math.sin(view.time * 1.7 + pad.multiplier) * 0.15
+  const beam = beamSprite(tier)
+  if (frame.drawLight) {
+    light.globalAlpha = 0.44 * shimmer
+    light.drawImage(beam, pad.left - 0.6, pad.y - BEAM, width + 1.2, BEAM)
+    light.globalAlpha = 1
+  }
 
-  const haze = glow.createLinearGradient(0, pad.y - BEAM * 0.78, 0, pad.y)
-  haze.addColorStop(0, css(tier, 0))
-  haze.addColorStop(1, css(tier, (isLanded ? 0.28 : 0.2) * shimmer))
-  glow.fillStyle = haze
-  glow.fillRect(pad.left + width * 0.08, pad.y - BEAM * 0.78, width * 0.84, BEAM * 0.78)
+  glow.globalAlpha = (isLanded ? 0.28 : 0.2) * shimmer
+  glow.drawImage(beam, pad.left + width * 0.08, pad.y - BEAM * 0.78, width * 0.84, BEAM * 0.78)
+  glow.globalAlpha = 1
 
-  // --- Support struts & tier-specific world props -----------------------------
+  // --- Support struts & tier/supply-specific world props ----------------------
   ctx.strokeStyle = css(HULL_INK, 0.92)
   ctx.lineWidth = 0.22
   ctx.beginPath()
@@ -89,21 +88,29 @@ function drawPad(
   }
   ctx.stroke()
 
-  if (pad.multiplier === 1) {
-    // Miniature amber fuel canisters mounted beneath the depot ends: visually says "FUEL!"
-    for (const side of [-1, 1]) {
+  const pips = padFuelPips(pad)
+  if (pad.multiplier === 1 || (pad.multiplier === 3 && pips >= 2)) {
+    // Fuel canisters directly show THIS cavern's supply: 2 glowing amber tanks
+    // for 3 pips, 1 glowing + 1 empty for 2 pips, dim dark tanks when dry (1 pip).
+    const fullCount = pips === 3 ? 2 : pips === 2 ? 1 : 0
+    const sides = pad.multiplier === 1 ? [-1, 1] : [1]
+    sides.forEach((side, idx) => {
       const tx = cx + side * (width * 0.34)
-      ctx.fillStyle = css(EXHAUST, 0.88)
+      const lit = idx < fullCount
+      ctx.fillStyle = lit ? css(EXHAUST, 0.92) : css(HULL_DARK, 0.85)
       ctx.strokeStyle = css(HULL_INK, 0.9)
       ctx.lineWidth = 0.08
       ctx.beginPath()
       ctx.roundRect(tx - 0.55, pad.y + 0.12, 1.1, 0.72, 0.22)
       ctx.fill()
       ctx.stroke()
-      ctx.fillStyle = css(LAMP, 0.7)
-      ctx.fillRect(tx - 0.32, pad.y + 0.25, 0.64, 0.16)
-    }
-  } else if (pad.multiplier === 3) {
+      if (lit) {
+        ctx.fillStyle = css(LAMP, 0.75)
+        ctx.fillRect(tx - 0.32, pad.y + 0.25, 0.64, 0.16)
+      }
+    })
+  }
+  if (pad.multiplier === 3) {
     // Compact survey dish mounted off the left strut.
     const dx = pad.left + 0.55
     const dy = pad.y - 1.1
@@ -130,13 +137,11 @@ function drawPad(
     }
   }
 
-  // --- Steel deck with crisp ink outline --------------------------------------
-  const deck = ctx.createLinearGradient(0, pad.y - DECK, 0, pad.y + DECK)
-  deck.addColorStop(0, shade(palette.rim, -0.15))
-  deck.addColorStop(0.55, shade(palette.rockDark, 0.32))
-  deck.addColorStop(1, css(palette.rockDark))
-  ctx.fillStyle = deck
+  // --- Steel deck with crisp ink outline (flat two-band fill, no gradient alloc)
+  ctx.fillStyle = shade(palette.rockDark, 0.26)
   ctx.fillRect(pad.left, pad.y - DECK * 0.5, width, DECK)
+  ctx.fillStyle = shade(palette.rim, -0.18, 0.45)
+  ctx.fillRect(pad.left, pad.y - DECK * 0.5, width, DECK * 0.38)
   ctx.strokeStyle = css(HULL_INK, 0.9)
   ctx.lineWidth = 0.09
   ctx.strokeRect(pad.left, pad.y - DECK * 0.5, width, DECK)
@@ -273,7 +278,9 @@ function drawPad(
     }
 
     stampGlow(glow, colour, x, pad.y - mast, bulb * 2.4, (0.4 + flash * 0.6) * strength)
-    stampGlow(light, colour, x, pad.y - mast, 3.8 + flash * 2.4, (0.4 + flash * 0.4) * strength)
+    if (frame.drawLight) {
+      stampGlow(light, colour, x, pad.y - mast, 3.8 + flash * 2.4, (0.4 + flash * 0.4) * strength)
+    }
   }
 
   // --- Touchdown celebration shockwave ring on the landed pad -----------------
@@ -294,12 +301,10 @@ function drawPad(
     glow.stroke()
   }
 
-  if (isTarget) {
-    const wash = light.createLinearGradient(0, pad.y - 7, 0, pad.y)
-    wash.addColorStop(0, css(colour, 0))
-    wash.addColorStop(1, css(colour, 0.32))
-    light.fillStyle = wash
-    light.fillRect(pad.left - 1, pad.y - 7, width + 2, 7)
+  if (isTarget && frame.drawLight) {
+    light.globalAlpha = 0.32
+    light.drawImage(beamSprite(colour), pad.left - 1, pad.y - 7, width + 2, 7)
+    light.globalAlpha = 1
   }
 }
 
@@ -342,6 +347,6 @@ function drawCelebration(frame: DescentFrame, state: DescentState): void {
     ctx.arc(x, y, r * 0.48, 0, Math.PI * 2)
     ctx.fill()
     stampGlow(glow, EXHAUST, x, y, r * 2.4, 0.32)
-    stampGlow(light, EXHAUST, x, y, 2.0, 0.24)
+    if (frame.drawLight) stampGlow(light, EXHAUST, x, y, 2.0, 0.24)
   }
 }

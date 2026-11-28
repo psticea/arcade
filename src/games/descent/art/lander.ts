@@ -361,12 +361,15 @@ function drawExhaust(
   glow.fill()
   glow.restore()
 
-  const tipX = ship.x - Math.sin(ship.angle) * (root + reach * 0.8)
-  const tipY = ship.y + bob + Math.cos(ship.angle) * (root + reach * 0.8)
-  stampGlow(frame.light, hot, tipX, tipY, 3 + reach * 2.2, throttle * (hardBurn ? 0.75 : 0.45) * flicker)
+  if (frame.drawLight) {
+    const tipX = ship.x - Math.sin(ship.angle) * (root + reach * 0.8)
+    const tipY = ship.y + bob + Math.cos(ship.angle) * (root + reach * 0.8)
+    stampGlow(frame.light, hot, tipX, tipY, 3 + reach * 2.2, throttle * (hardBurn ? 0.75 : 0.45) * flicker)
+  }
 }
 
 function drawLamp(frame: DescentFrame, state: DescentState): void {
+  if (!frame.drawLight) return
   const light = frame.light
   const { ship } = state
   const dead = state.phase === 'wrecked' || state.phase === 'stranded'
@@ -407,11 +410,11 @@ function drawDebris(frame: DescentFrame): void {
 
     if (piece.heat > 0.05) {
       stampGlow(frame.glow, EXHAUST_HARD, piece.x, piece.y, s * 2.4, piece.heat * 0.75)
-      stampGlow(frame.light, EXHAUST, piece.x, piece.y, s * 7, piece.heat * 0.5)
+      if (frame.drawLight) stampGlow(frame.light, EXHAUST, piece.x, piece.y, s * 7, piece.heat * 0.5)
     }
   }
 
-  if (view.wreckedFor < 2.5) {
+  if (frame.drawLight && view.wreckedFor < 2.5) {
     const flicker = 0.75 + Math.sin(view.time * 31) * 0.15 + Math.sin(view.time * 13) * 0.1
     const heat = Math.max(0, 1 - view.wreckedFor / 2.5) * flicker
     stampGlow(frame.light, EXHAUST_HARD, frame.lightX, frame.lightY, 9, heat * 0.9)

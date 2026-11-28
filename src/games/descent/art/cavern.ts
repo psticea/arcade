@@ -7,7 +7,7 @@ import {
 import { hash2, hash3, fbm2 } from '../../../lib/noise.ts'
 import { css, shade, LAMP, EXHAUST, APPROACH_GOOD, TIER_8, type Rgb } from './palette.ts'
 import type { DescentFrame } from './frame.ts'
-import { stampGlow } from './sprites.ts'
+import { plumeSprite, stampGlow } from './sprites.ts'
 
 /**
  * The cave.
@@ -203,20 +203,22 @@ function drawBiomeShafts(frame: DescentFrame, terrain: Terrain): void {
       ctx.fill()
     }
 
-    const lGrad = isMagma
-      ? light.createLinearGradient(s.x + s.slant, botY, s.x, topY)
-      : light.createLinearGradient(s.x, topY, s.x + s.slant, botY)
-    lGrad.addColorStop(0, css(palette.accent, lightAlpha))
-    lGrad.addColorStop(0.7, css(palette.accent, lightAlpha * 0.38))
-    lGrad.addColorStop(1, css(palette.accent, 0))
-    light.fillStyle = lGrad
-    light.beginPath()
-    light.moveTo(s.x - s.w * 0.48 + sway, topY)
-    light.lineTo(s.x + s.w * 0.48 + sway, topY)
-    light.lineTo(s.x + s.slant + s.w * 0.85 + sway, botY)
-    light.lineTo(s.x + s.slant - s.w * 0.85 + sway, botY)
-    light.closePath()
-    light.fill()
+    if (frame.drawLight) {
+      const lGrad = isMagma
+        ? light.createLinearGradient(s.x + s.slant, botY, s.x, topY)
+        : light.createLinearGradient(s.x, topY, s.x + s.slant, botY)
+      lGrad.addColorStop(0, css(palette.accent, lightAlpha))
+      lGrad.addColorStop(0.7, css(palette.accent, lightAlpha * 0.38))
+      lGrad.addColorStop(1, css(palette.accent, 0))
+      light.fillStyle = lGrad
+      light.beginPath()
+      light.moveTo(s.x - s.w * 0.48 + sway, topY)
+      light.lineTo(s.x + s.w * 0.48 + sway, topY)
+      light.lineTo(s.x + s.slant + s.w * 0.85 + sway, botY)
+      light.lineTo(s.x + s.slant - s.w * 0.85 + sway, botY)
+      light.closePath()
+      light.fill()
+    }
   }
   if (sceneAlpha > 0) ctx.restore()
 }
@@ -718,7 +720,7 @@ function drawLiveSeams(frame: DescentFrame, terrain: Terrain, roof: boolean): vo
     glow.lineTo(x + dx, y + dy)
     glow.stroke()
 
-    stampGlow(light, palette.seam, x, y, length * 2.1, 0.26 * pulse)
+    if (frame.drawLight) stampGlow(light, palette.seam, x, y, length * 2.1, 0.26 * pulse)
   }
 }
 
@@ -729,6 +731,7 @@ function drawLiveSeams(frame: DescentFrame, terrain: Terrain, roof: boolean): vo
 export function drawUpdrafts(frame: DescentFrame, terrain: Terrain): void {
   if (terrain.updrafts.length === 0) return
   const { ctx, glow, light, view, palette } = frame
+  const motion = frame.reducedMotion ? 0 : 1
 
   for (let idx = 0; idx < terrain.updrafts.length; idx++) {
     const u = terrain.updrafts[idx]!
@@ -737,52 +740,15 @@ export function drawUpdrafts(frame: DescentFrame, terrain: Terrain): void {
     const span = Math.max(4, u.bottomY - u.topY)
     const tint: Rgb = terrain.biome === 'magma' ? EXHAUST : palette.accent
 
-    const motion = frame.reducedMotion ? 0 : 1
-    // Tapered organic plume silhouette: tight glowing throat at the vent,
-    // billowing gently outward as it rises, feathering out cleanly at the top.
-    const steps = 10
-    const buildPlume = (targetCtx: CanvasRenderingContext2D, widthScale: number, swayAmp: number) => {
-      targetCtx.beginPath()
-      for (let i = 0; i <= steps; i++) {
-        const t = i / steps
-        const y = u.bottomY - t * span
-        const profile = (0.34 + 0.72 * Math.pow(t, 0.72)) * half * widthScale
-        const sway = motion * Math.sin(view.time * 2.2 - t * 5.2 + idx * 1.7) * swayAmp * t
-        const x = u.x - profile + sway
-        if (i === 0) targetCtx.moveTo(x, y)
-        else targetCtx.lineTo(x, y)
-      }
-      for (let i = steps; i >= 0; i--) {
-        const t = i / steps
-        const y = u.bottomY - t * span
-        const profile = (0.34 + 0.72 * Math.pow(t, 0.72)) * half * widthScale
-        const sway = motion * Math.sin(view.time * 2.2 - t * 5.2 + idx * 1.7) * swayAmp * t
-        targetCtx.lineTo(u.x + profile + sway, y)
-      }
-      targetCtx.closePath()
-    }
-
-    const outerGrad = ctx.createLinearGradient(0, u.bottomY, 0, u.topY)
-    outerGrad.addColorStop(0, css(tint, 0.34))
-    outerGrad.addColorStop(0.35, css(tint, 0.16))
-    outerGrad.addColorStop(0.8, css(tint, 0.05))
-    outerGrad.addColorStop(1, css(tint, 0))
-    ctx.fillStyle = outerGrad
-    buildPlume(ctx, 1.05, 0.45)
-    ctx.fill()
-
-    const coreGrad = ctx.createLinearGradient(0, u.bottomY, 0, u.topY + span * 0.2)
-    coreGrad.addColorStop(0, css(LAMP, 0.36))
-    coreGrad.addColorStop(0.45, css(tint, 0.22))
-    coreGrad.addColorStop(1, css(tint, 0))
-    ctx.fillStyle = coreGrad
-    buildPlume(ctx, 0.52, 0.32)
-    ctx.fill()
-
-    glow.fillStyle = coreGrad
-    buildPlume(glow, 0.55, 0.3)
-    glow.fill()
-    stampGlow(light, tint, u.x, u.bottomY - 1.2, u.width * 1.6, 0.52)
+    // Cached tapered organic plume sprite: zero per-frame gradients or 22-vertex paths.
+    const sprite = plumeSprite(tint, LAMP)
+    const swayX = motion * Math.sin(view.time * 1.9 + idx * 1.7) * 0.25
+    const drawW = u.width * 1.2
+    ctx.drawImage(sprite, u.x - drawW / 2 + swayX, u.topY, drawW, span)
+    glow.globalAlpha = 0.65
+    glow.drawImage(sprite, u.x - drawW * 0.36 + swayX, u.topY + span * 0.12, drawW * 0.72, span * 0.88)
+    glow.globalAlpha = 1
+    if (frame.drawLight) stampGlow(light, tint, u.x, u.bottomY - 1.2, u.width * 1.6, 0.52)
 
     // Sculpted rocky fumarole vent stones framing the mouth.
     ctx.fillStyle = shade(palette.rockDark, 0.22)
@@ -888,7 +854,7 @@ export function drawSurveyBeacon(frame: DescentFrame, terrain: Terrain): void {
   ctx.restore()
 
   stampGlow(glow, TIER_8, b.x, y, r * 2.8, 0.55 * pulse)
-  stampGlow(light, TIER_8, b.x, y, 6.5, 0.52 * pulse)
+  if (frame.drawLight) stampGlow(light, TIER_8, b.x, y, 6.5, 0.52 * pulse)
 }
 
 /** Ambient living details: sunlit pollen, cistern water drips, hollow fireflies, magma cinders. */

@@ -54,6 +54,7 @@ interface Resources {
   width: number
   height: number
   coarse: boolean
+  lastLightKey: string
 }
 
 let resources: Resources | undefined
@@ -67,6 +68,7 @@ function getResources(width: number, height: number, coarse: boolean): Resources
       width,
       height,
       coarse,
+      lastLightKey: '',
     }
   }
   if (resources.width !== width || resources.height !== height || resources.coarse !== coarse) {
@@ -75,6 +77,7 @@ function getResources(width: number, height: number, coarse: boolean): Resources
     resources.width = width
     resources.height = height
     resources.coarse = coarse
+    resources.lastLightKey = ''
   }
   return resources
 }
@@ -104,6 +107,7 @@ const frame: DescentFrame = {
   sideControls: false,
   coarse: false,
   reducedMotion: false,
+  drawLight: true,
 }
 
 export function shotScale(
@@ -124,12 +128,12 @@ export function render(
   height: number,
   options: RenderOptions,
 ): void {
-  const { bloom, light, cavern } = getResources(width, height, options.touch)
+  const res = getResources(width, height, options.touch)
+  const { bloom, light, cavern } = res
   const shot = view.camera
 
   sampleCavernPalette(palette, state.cavern, state.terrain.biome)
   bloom.begin()
-  light.begin(css(palette.ambient))
 
   const usableHeight = Math.max(120, height - options.insetTop - options.insetBottom)
   const scale = shotScale(shot.fitW, shot.fitH, width, usableHeight)
@@ -139,6 +143,23 @@ export function render(
   camera.scale = scale
   camera.worldX = shot.x
   camera.worldY = shot.y
+
+  // Skip rebuilding the light map when nothing has meaningfully moved: while
+  // holding or surveying, refresh at ~6 Hz instead of 60 Hz; during active
+  // flight, refresh whenever the drone, camera, throttle or phase changes.
+  const idleShot = (state.holding || state.surveying) && state.phase === 'flying'
+  const animTick = options.reducedMotion
+    ? 0
+    : Math.floor(view.time * (idleShot ? 5 : 24))
+  const lightKey = `${state.cavern}:${state.phase}:${options.hardBurn ? 1 : 0}:`
+    + `${Math.round(camera.screenX)}:${Math.round(camera.screenY)}:${Math.round(scale * 4)}:${Math.round(shot.angle * 40)}:`
+    + `${Math.round(state.ship.x * 8)}:${Math.round(state.ship.y * 8)}:${Math.round(state.ship.angle * 20)}:`
+    + `${Math.round(state.ship.throttle * 10)}:${state.terrain.beacon?.collected ? 1 : 0}:${animTick}`
+  const drawLight = lightKey !== res.lastLightKey
+  if (drawLight) {
+    res.lastLightKey = lightKey
+    light.begin(css(palette.ambient))
+  }
 
   frame.ctx = ctx
   frame.light = light.ctx
@@ -155,6 +176,7 @@ export function render(
   frame.sideControls = options.sideControls
   frame.coarse = options.touch
   frame.reducedMotion = options.reducedMotion
+  frame.drawLight = drawLight
 
   const cos = Math.cos(shot.angle)
   const sin = Math.sin(shot.angle)

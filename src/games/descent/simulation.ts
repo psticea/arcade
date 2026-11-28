@@ -33,6 +33,8 @@ export const GRAVITY = 2.7
 export const THRUST_ACCEL = 8.4
 export const THRUST_RAMP = 0.14
 export const HARD_BURN_MULTIPLIER = 2.2
+/** Gentle lateral air drag inside the cave so letting go of steer settles sideways drift. */
+export const LATERAL_DRAG = 0.14
 
 /**
  * Steering is rate-controlled: holding a steer key turns the drone at a fixed
@@ -92,11 +94,13 @@ export function safeSpeedFor(cavern: number, pad?: Pad): number {
   if (!pad) return MAX_SAFE_SPEED
   if (pad.multiplier === 1) {
     if (cavern === 0) return INTRO_DEPOT_SAFE_SPEED
-    if (cavern === 1) return 4.3
-    if (cavern === 2) return 3.8
+    if (cavern === 1) return 4.5
+    if (cavern === 2) return 4.1
+    if (cavern === 3) return 3.75
   } else {
-    if (cavern === 1) return 3.8
-    if (cavern === 2) return 3.6
+    if (cavern === 1) return 3.9
+    if (cavern === 2) return 3.7
+    if (cavern === 3) return 3.55
   }
   return MAX_SAFE_SPEED
 }
@@ -105,8 +109,9 @@ export function safeTiltFor(cavern: number, pad?: Pad): number {
   if (!pad) return MAX_SAFE_TILT
   if (pad.multiplier === 1) {
     if (cavern === 0) return INTRO_DEPOT_SAFE_TILT
-    if (cavern === 1) return 0.43
-    if (cavern === 2) return 0.39
+    if (cavern === 1) return 0.45
+    if (cavern === 2) return 0.42
+    if (cavern === 3) return 0.39
   }
   return MAX_SAFE_TILT
 }
@@ -141,7 +146,7 @@ export const GROUND_EFFECT_BOOST = 0.16
 
 /** Fuel returned by a landing, before the quality and perfection bonuses. */
 export const REFUEL_BASE = 16
-export const REFUEL_QUALITY = 20
+export const REFUEL_QUALITY = 18
 export const REFUEL_PERFECT = 8
 /**
  * How much of a landing's fuel actually makes it into the tanks, per cavern.
@@ -152,17 +157,28 @@ export const REFUEL_PERFECT = 8
  * This is the clock, and it is one the player can hear ticking — the tank comes
  * back less full every time.
  */
-export const REFUEL_DECAY = 0.132
-export const REFUEL_FLOOR = 0.06
+export const REFUEL_DECAY = 0.118
+export const REFUEL_FLOOR = 0.08
 
 /**
- * Fuel recovered depends steeply on the pad. The wide x1 is a true fuel depot
- * that refills a low tank in one stop; the x3 and x8 return only an emergency
- * trickle, so chasing high multipliers drains the tank and forces deliberate
- * alternation with depots.
+ * Base fuel multiplier by pad tier:
+ * - x1 DEPOT (1.90): rescue refill when full (3 pips), drops to half (2) or dry (1) on supply-shifted caverns.
+ * - x3 OUTPOST (0.42): sustainable middle route (2 pips normally, boosted to 3-pip resupply when depot is dry).
+ * - x8 CHASM (0.06): pure score gamble (1 dim pip, returns almost no fuel).
  */
 export function padRefuel(multiplier: number): number {
-  return multiplier >= 8 ? 0.02 : multiplier >= 3 ? 0.02 : 1.95
+  return multiplier >= 8 ? 0.06 : multiplier >= 3 ? 0.4 : 1.9
+}
+
+/** Effective fuel multiplier for a specific pad in this cavern (tier × per-cavern supply). */
+export function padEffectiveRefuel(pad: Pad): number {
+  return padRefuel(pad.multiplier) * pad.supply
+}
+
+/** Visual fuel pips (1..3) for a pad's actual supply in this cavern. */
+export function padFuelPips(pad: Pad): 1 | 2 | 3 {
+  const eff = padEffectiveRefuel(pad)
+  return eff >= 1.1 ? 3 : eff >= 0.34 ? 2 : 1
 }
 
 /** The cave never pinches tighter than this between roof and floor. */
@@ -174,6 +190,8 @@ export interface Pad {
   right: number
   y: number
   multiplier: number
+  /** Per-cavern fuel supply multiplier (e.g. 1.0 full, 0.5 half, 0.15 dry depot; 1.0-1.35 outpost). */
+  supply: number
 }
 
 export interface Updraft {
@@ -251,6 +269,12 @@ export interface DescentState {
   lastLanding: LandingResult | undefined
   /** Highest-scoring landing of the run, shown on the end screen. */
   bestLanding: { points: number; padMultiplier: number; perfect: boolean } | undefined
+  /** History of pad multipliers landed on, for specific end-screen coaching. */
+  padHistory: number[]
+  /** Count of landings on half-supply or dry x1 depots. */
+  dryDepotsVisited: number
+  /** Consecutive landings on the x1 depot; consecutive depot visits yield diminishing fuel. */
+  depotStreak: number
   crash: CrashCause | undefined
   /** True when the tanks were already empty at the moment the run ended. */
   endedDry: boolean
@@ -356,30 +380,49 @@ function hangStalactites(ceilings: number[], rng: Rng, cavern: number): void {
  * x3 and x8 still sit on the flanks for anyone who wants to chase points.
  */
 function carvePads(heights: number[], rng: Rng, cavern: number): Pad[] {
-  const wideSpan = cavern === 0 ? 10 : cavern === 1 ? 9.2 : cavern === 2 ? 7.6 : 6
+  const wideSpan = cavern === 0 ? 10 : cavern === 1 ? 8.4 : cavern === 2 ? 7.6 : cavern === 3 ? 6.6 : 6
   const specs: { width: number; multiplier: number }[] = [
     { width: wideSpan * SHIP_RADIUS * 2, multiplier: 1 },
-    { width: 3 * SHIP_RADIUS * 2, multiplier: 3 },
+    { width: 3.3 * SHIP_RADIUS * 2, multiplier: 3 },
     { width: 2 * SHIP_RADIUS * 2, multiplier: 8 },
   ]
 
+  // Vary depot & outpost fuel supply from Cavern 2 onward so the right pad
+  // depends on reading THIS cavern's pips, not following a rote counter.
+  let depotSupply = 1
+  let outpostSupply = 1
+  if (cavern >= 1) {
+    const roll = rng.next()
+    if (roll < 0.34) {
+      // Dry depot (1 pip): fuel cache shifted to the x3 outpost (3 pips — 1.12 eff)!
+      depotSupply = 0.08
+      outpostSupply = 2.8
+    } else if (roll < 0.62) {
+      // Half-supply depot (2 pips): depot and outpost both offer 2 pips — x3 pays 3x more!
+      depotSupply = 0.35
+      outpostSupply = 1.0
+    }
+  }
+
   const pads: Pad[] = []
-  // Keep pads within x ∈ [13..67] so lateral crossings to depots or chasms
-  // are genuinely affordable on half a tank and the portrait overview zooms in tighter.
   const slots = [
     { min: 13, max: 27 },
     { min: 33, max: 47 },
     { min: 53, max: 67 },
   ]
-  // Caverns 1-2 keep x1 in the centre to ease beginners into lateral flight.
-  // From Cavern 3 onward, x3 sits in the middle while the x1 fuel depot and
-  // the x8 chasm sit on opposite flanks (randomly left or right each cavern),
-  // turning every drop into a real fuel-vs-points choice.
+  // Caverns 1-3 ease beginners in with x1 in the centre (staggered spawn offset).
+  // From Cavern 4 onward, x8 always sits in a random flank chasm while x1 and x3
+  // shuffle between the centre and the opposite flank.
   const x8Slot = rng.chance(0.5) ? 0 : 2
   const otherFlank = x8Slot === 0 ? 2 : 0
-  const order: [number, number, number] = cavern <= 1
-    ? [1, otherFlank, x8Slot]
-    : [otherFlank, 1, x8Slot]
+  let order: [number, number, number]
+  if (cavern <= 2) {
+    order = [1, otherFlank, x8Slot]
+  } else if (rng.chance(0.45)) {
+    order = [1, otherFlank, x8Slot]
+  } else {
+    order = [otherFlank, 1, x8Slot]
+  }
 
   specs.forEach((spec, index) => {
     const slot = slots[order[index] ?? index]
@@ -397,11 +440,10 @@ function carvePads(heights: number[], rng: Rng, cavern: number): Pad[] {
     const endIndex = Math.min(heights.length - 1, Math.ceil(right / TERRAIN_STEP))
 
     // Deeper pads sit lower, so the valuable ones are also further to fall into.
-    // On Caverns 1-2, the wide x1 depot sits on a gently raised shelf so early
-    // landings ease in smoothly while x3 and x8 beckon deeper below.
+    // On Caverns 1-3, the wide x1 depot eases down progressively toward full depth.
     const depthBias = spec.multiplier === 8
       ? 4.2 + cavern * 0.35
-      : spec.multiplier === 3 ? 1.8 : (cavern === 0 ? -12.5 : cavern === 1 ? -5.5 : 0)
+      : spec.multiplier === 3 ? 1.8 : (cavern === 0 ? -12.5 : 0)
     let level = 0
     for (let i = startIndex; i <= endIndex; i++) level += heights[i] ?? 0
     level = clamp(
@@ -412,9 +454,7 @@ function carvePads(heights: number[], rng: Rng, cavern: number): Pad[] {
 
     for (let i = startIndex; i <= endIndex; i++) heights[i] = level
 
-    if (cavern <= 1 && spec.multiplier === 1) {
-      // Smoothly ramp the rock shoulders down from the opening depot so it
-      // looks like a natural plateau rather than a vertical cliff step.
+    if (cavern <= 2 && spec.multiplier === 1) {
       for (let i = 1; i <= 7; i++) {
         const t = i / 8
         const smooth = t * t * (3 - 2 * t)
@@ -426,7 +466,6 @@ function carvePads(heights: number[], rng: Rng, cavern: number): Pad[] {
     }
 
     if (spec.multiplier === 8) {
-      // Spires either side turn the richest pad into a chasm approach.
       const spireHeight = 9 + cavern * 0.5
       for (let i = 1; i <= 5; i++) {
         const leftIndex = startIndex - i
@@ -441,7 +480,8 @@ function carvePads(heights: number[], rng: Rng, cavern: number): Pad[] {
       }
     }
 
-    pads.push({ left, right, y: level, multiplier: spec.multiplier })
+    const supply = spec.multiplier === 1 ? depotSupply : spec.multiplier === 3 ? outpostSupply : 1
+    pads.push({ left, right, y: level, multiplier: spec.multiplier, supply })
   })
 
   return pads
@@ -628,6 +668,9 @@ export function createState(rng: Rng, seed: number): DescentState {
     holdArmed: false,
     lastLanding: undefined,
     bestLanding: undefined,
+    padHistory: [],
+    dryDepotsVisited: 0,
+    depotStreak: 0,
     crash: undefined,
     endedDry: false,
     restingFor: 0,
@@ -643,23 +686,38 @@ export function createState(rng: Rng, seed: number): DescentState {
  * pad (directly over the depot on cavern 1, within ~8 units on cavern 2 and
  * ~11 units on cavern 3) before opening to full-cave placement from cavern 4.
  */
+/**
+ * Staggered onboarding spawn:
+ * - Cavern 1: directly over the extra-wide x1 depot (±1.5) for a joyful first win.
+ * - Cavern 2: offset 6.0-7.2 units off the 12-unit depot edge so blind vertical
+ *   tapping misses, teaching gentle lateral steering while staying forgiving.
+ * - Cavern 3: offset 5.2-6.5 units off the 10.5-unit depot with 4.0 safe speed
+ *   so there is no difficulty cliff from Cavern 2.
+ * - Cavern 4+: balanced central spawn across the full cavern decision space.
+ */
 function spawnShip(rng: Rng, terrain: Terrain, cavern: number): Ship {
   const depot = terrain.pads.find((p) => p.multiplier === 1)
   let x: number
   if (cavern === 0 && depot) {
     x = clamp((depot.left + depot.right) / 2 + rng.range(-1.5, 1.5), 6, WORLD_WIDTH - 6)
   } else if (cavern === 1 && depot) {
+    // 12.6-unit deck (half = 6.3, safe lip = 5.7): spawning 5.8-6.3u off centre
+    // guarantees blind vertical tapping misses, while full drop height gives a
+    // beginner plenty of time to nudge ~1.5u onto the wide forgiving deck.
     const centre = (depot.left + depot.right) / 2
-    const towardMid = Math.sign(WORLD_WIDTH / 2 - centre) || (rng.chance(0.5) ? 1 : -1)
-    x = clamp(centre + towardMid * rng.range(0.5, 3.2), 6, WORLD_WIDTH - 6)
+    const side = rng.chance(0.5) ? 1 : -1
+    x = clamp(centre + side * rng.range(5.8, 6.3), 6, WORLD_WIDTH - 6)
   } else if (cavern === 2 && depot) {
+    // 11.4-unit deck (half = 5.7, safe lip = 5.1): gentle step at 5.2-6.0u with 4.1 safe speed.
+    const centre = (depot.left + depot.right) / 2
+    const side = rng.chance(0.5) ? 1 : -1
+    x = clamp(centre + side * rng.range(5.2, 6.0), 6, WORLD_WIDTH - 6)
+  } else if (cavern === 3 && depot) {
     const centre = (depot.left + depot.right) / 2
     const towardMid = Math.sign(WORLD_WIDTH / 2 - centre) || (rng.chance(0.5) ? 1 : -1)
-    x = clamp(centre + towardMid * rng.range(9.5, 11.5), 6, WORLD_WIDTH - 6)
+    x = clamp(centre + towardMid * rng.range(6.2, 8.2), 8, WORLD_WIDTH - 8)
   } else {
-    // Balanced central spawn so both the x1 depot flank and the x8 chasm flank
-    // sit at roughly equal lateral distance (~17-20u) from the drop.
-    x = clamp(WORLD_WIDTH / 2 + rng.range(-6, 6), 8, WORLD_WIDTH - 8)
+    x = clamp(WORLD_WIDTH / 2 + rng.range(-7, 7), 8, WORLD_WIDTH - 8)
   }
   const roof = terrainCeilingAt(terrain, x)
   return {
@@ -794,14 +852,13 @@ export function step(
     }
   }
 
-  // Progressive air cushion above the x1 depot across the opening three
-  // caverns (full on cavern 1, half on cavern 2, quarter on cavern 3, off from
-  // cavern 4) so difficulty ramps cleanly without a cliff at cavern 2.
-  if (state.cavern <= 2 && ship.vy > 2.2) {
+  // Progressive air cushion above the x1 depot across Caverns 1-4 so difficulty
+  // ramps smoothly without a cliff at Cavern 2 or Cavern 3.
+  if (state.cavern <= 3 && ship.vy > 2.2) {
     const pad = padAt(state.terrain, ship.x)
     if (pad && pad.multiplier === 1) {
-      const reach = state.cavern === 0 ? 9 : state.cavern === 1 ? 8 : 6.5
-      const strength = state.cavern === 0 ? 0.9 : state.cavern === 1 ? 0.55 : 0.3
+      const reach = state.cavern === 0 ? 9 : state.cavern === 1 ? 8 : state.cavern === 2 ? 7.5 : 5.5
+      const strength = state.cavern === 0 ? 0.9 : state.cavern === 1 ? 0.65 : state.cavern === 2 ? 0.5 : 0.25
       const above = pad.y - (ship.y + SHIP_RADIUS)
       if (above > 0 && above < reach) {
         const cushion = (1 - above / reach) * strength
@@ -811,6 +868,7 @@ export function step(
   }
 
   ship.vy += GRAVITY * dt
+  ship.vx *= Math.exp(-LATERAL_DRAG * dt)
   if (!input.hardBurn && ship.vy < -MAX_CLIMB) {
     ship.vy = Math.min(-MAX_CLIMB, ship.vy + GOVERNOR_BRAKE * dt)
   }
@@ -1003,18 +1061,25 @@ function land(state: DescentState, pad: Pad, speed: number, tilt: number, events
   result.points = Math.round(
     500 * pad.multiplier * state.runMultiplier * softness * (1 + 1.2 * fuelFraction),
   )
-  // Fuel comes back in proportion to how well the landing was flown, never
-  // all of it, and less of it the deeper the drone has gone. That decay is
-  // the run's clock: the cave alone cannot end a run, because clearance
-  // bottoms out, but a thinning tank always will. A dead-stick glide onto a
-  // pad is rescued the same way — the only way to survive running dry.
+  // Consecutive x1 depot visits yield diminishing fuel (1.0 -> 0.65 -> 0.4),
+  // discouraging timid depot-camping alongside per-cavern depot supply variation.
+  const streakScale = pad.multiplier === 1
+    ? (state.depotStreak === 0 ? 1 : state.depotStreak === 1 ? 0.65 : 0.4)
+    : 1
   const offered = (REFUEL_BASE + REFUEL_QUALITY * softness + (perfect ? REFUEL_PERFECT : 0))
-    * refuelScale(state.cavern) * padRefuel(pad.multiplier)
+    * refuelScale(state.cavern) * padEffectiveRefuel(pad) * streakScale
   result.refuel = Math.max(0, Math.min(offered, FUEL_CAPACITY - state.fuel))
   state.fuel += result.refuel
 
   state.score += result.points
   state.landings += 1
+  state.padHistory.push(pad.multiplier)
+  if (pad.multiplier === 1) {
+    state.depotStreak += 1
+    if (pad.supply < 0.6) state.dryDepotsVisited += 1
+  } else {
+    state.depotStreak = 0
+  }
   if (!state.bestLanding || result.points > state.bestLanding.points) {
     state.bestLanding = {
       points: result.points,

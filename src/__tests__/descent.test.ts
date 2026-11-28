@@ -35,6 +35,8 @@ import {
   nextCavern,
   normaliseAngle,
   padAt,
+  padEffectiveRefuel,
+  padFuelPips,
   padRefuel,
   padUnderLegs,
   refuelScale,
@@ -44,6 +46,7 @@ import {
   type DescentInput,
   type DescentState,
 } from '../games/descent/simulation.ts'
+import { summaryFor } from '../games/descent/index.ts'
 
 const DT = 1 / 120
 const IDLE: DescentInput = {
@@ -853,5 +856,68 @@ describe('DESCENT biomes, updrafts and survey cores', () => {
     dropOnto(state, 8, 0.4, 0)
     expect(state.bestLanding!.padMultiplier).toBe(8)
     expect(state.bestLanding!.points).toBeGreaterThan(first.points)
+  })
+
+  it('varies depot and outpost fuel supply per cavern and diminishes consecutive depot refuels', () => {
+    const depotPips = new Set<number>()
+    const outpostPips = new Set<number>()
+    for (let seed = 0; seed < 40; seed++) {
+      const terrain = createTerrain(createRng(seed), 2)
+      const depot = terrain.pads.find((p) => p.multiplier === 1)!
+      const outpost = terrain.pads.find((p) => p.multiplier === 3)!
+      const chasm = terrain.pads.find((p) => p.multiplier === 8)!
+      depotPips.add(padFuelPips(depot))
+      outpostPips.add(padFuelPips(outpost))
+      expect(padFuelPips(chasm)).toBe(1)
+      expect(padFuelPips(outpost)).toBeGreaterThanOrEqual(2)
+      // On a dry depot cavern, the x3 outpost becomes the highest-fuel pad.
+      if (padFuelPips(depot) === 1) {
+        expect(padEffectiveRefuel(outpost)).toBeGreaterThan(padEffectiveRefuel(depot))
+      }
+    }
+    expect(depotPips.has(3)).toBe(true)
+    expect(depotPips.has(1)).toBe(true)
+    expect(outpostPips.has(2)).toBe(true)
+    expect(outpostPips.has(3)).toBe(true)
+
+    // Back-to-back depot landings yield diminishing fuel.
+    const a = released(createState(createRng(3), 3))
+    a.fuel = 20
+    a.depotStreak = 0
+    const firstRefuel = dropOnto(a, 1, 0.4, 0).lastLanding!.refuel
+    const b = released(createState(createRng(3), 3))
+    b.fuel = 20
+    b.depotStreak = 2
+    const repeatRefuel = dropOnto(b, 1, 0.4, 0).lastLanding!.refuel
+    expect(repeatRefuel).toBeLessThan(firstRefuel * 0.6)
+  })
+
+  it('gives specific, run-tailored coaching on the end screen', () => {
+    const chasms = released(createState(createRng(1), 1))
+    chasms.phase = 'stranded'
+    chasms.endedDry = true
+    chasms.padHistory = [1, 8, 8, 8]
+    chasms.landings = 4
+    expect(summaryFor(chasms)).toMatch(/3 chasms in a row/i)
+
+    const depots = released(createState(createRng(2), 2))
+    depots.phase = 'wrecked'
+    depots.endedDry = true
+    depots.padHistory = [1, 1, 1]
+    depots.landings = 3
+    expect(summaryFor(depots)).toMatch(/3 depots/i)
+
+    const dryDepot = released(createState(createRng(3), 3))
+    dryDepot.phase = 'wrecked'
+    dryDepot.endedDry = true
+    dryDepot.dryDepotsVisited = 1
+    dryDepot.padHistory = [1, 3]
+    dryDepot.landings = 2
+    expect(summaryFor(dryDepot)).toMatch(/low-supply depot/i)
+
+    const roof = released(createState(createRng(4), 4))
+    roof.phase = 'wrecked'
+    roof.crash = 'roof'
+    expect(summaryFor(roof)).toMatch(/HARD BURN/i)
   })
 })

@@ -3,8 +3,9 @@ import {
   FUEL_CAPACITY,
   WORLD_WIDTH,
   biomeName,
-  padRefuel,
+  padFuelPips,
   type DescentState,
+  type Pad,
 } from '../simulation.ts'
 import {
   APPROACH_BAD,
@@ -44,13 +45,15 @@ export function drawDust(frame: DescentFrame): void {
   }
   ctx.restore()
 
-  const light = frame.light
-  for (let i = 0; i < view.dust.length; i += 2) {
-    const mote = view.dust[i]
-    if (!mote || mote.life <= 0) continue
-    const t = mote.life / mote.maxLife
-    if (t < 0.5) continue
-    stampGlow(light, mote.heat > 0.5 ? EXHAUST_HARD : EXHAUST, mote.x, mote.y, mote.size * 10, 0.38 * t)
+  if (frame.drawLight) {
+    const light = frame.light
+    for (let i = 0; i < view.dust.length; i += 2) {
+      const mote = view.dust[i]
+      if (!mote || mote.life <= 0) continue
+      const t = mote.life / mote.maxLife
+      if (t < 0.5) continue
+      stampGlow(light, mote.heat > 0.5 ? EXHAUST_HARD : EXHAUST, mote.x, mote.y, mote.size * 10, 0.38 * t)
+    }
   }
 }
 
@@ -260,6 +263,83 @@ export function drawPadLabels(frame: DescentFrame, state: DescentState, camera: 
 /**
  * The pad legend shown below the cave while holding at the top on portrait screens.
  */
+interface LegendCache {
+  key: string
+  canvas: HTMLCanvasElement
+  width: number
+  height: number
+}
+
+let legendCache: LegendCache | undefined
+
+function legendSubtitle(pad: Pad, pips: 1 | 2 | 3): string {
+  if (pad.multiplier >= 8) return 'CHASM'
+  if (pad.multiplier >= 3) return pips === 3 ? 'FUEL CACHE' : 'OUTPOST'
+  return pips === 3 ? 'DEPOT' : pips === 2 ? 'LOW DEPOT' : 'DRY DEPOT'
+}
+
+function getLegendStrip(frame: DescentFrame, state: DescentState): LegendCache {
+  const tiers = [...state.terrain.pads].sort((a, b) => a.multiplier - b.multiplier)
+  const gap = 10
+  const cardH = 80
+  const cardW = Math.min(118, (frame.width - 32 - gap * 2) / 3)
+  const totalW = Math.ceil(cardW * 3 + gap * 2 + 4)
+  const totalH = cardH + 4
+  const dpr = Math.min(typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1, 3)
+  const sig = tiers.map((p) => `${p.multiplier}:${padFuelPips(p)}`).join(',')
+  const key = `${totalW}x${totalH}@${dpr}:${sig}`
+  if (legendCache && legendCache.key === key) return legendCache
+
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.max(1, Math.ceil(totalW * dpr))
+  canvas.height = Math.max(1, Math.ceil(totalH * dpr))
+  const lctx = canvas.getContext('2d')
+  if (lctx) {
+    lctx.scale(dpr, dpr)
+    lctx.textAlign = 'center'
+    lctx.textBaseline = 'middle'
+    tiers.forEach((pad, i) => {
+      const colour = tierColour(pad.multiplier)
+      const pips = padFuelPips(pad)
+      const x = 2 + i * (cardW + gap)
+      const y = 2
+      const mid = x + cardW / 2
+
+      lctx.beginPath()
+      lctx.roundRect(x, y, cardW, cardH, 10)
+      lctx.fillStyle = 'rgba(10,13,24,0.86)'
+      lctx.fill()
+      lctx.strokeStyle = css(colour, pips === 3 || pad.multiplier >= 8 ? 0.85 : 0.56)
+      lctx.lineWidth = pips === 3 || pad.multiplier >= 8 ? 1.5 : 1
+      lctx.stroke()
+
+      lctx.fillStyle = css(colour)
+      lctx.font = `900 22px ${DISPLAY_FONT}`
+      lctx.fillText(`×${pad.multiplier}`, mid, y + 23)
+
+      lctx.font = `700 10px ${DISPLAY_FONT}`
+      lctx.fillStyle = pips === 3 ? css(EXHAUST, 0.95) : css(LAMP, 0.72)
+      lctx.fillText(legendSubtitle(pad, pips), mid, y + 45)
+
+      lctx.fillStyle = css(LAMP, 0.65)
+      lctx.textAlign = 'right'
+      lctx.fillText('FUEL', mid - 4, y + 65)
+      lctx.textAlign = 'center'
+      for (let p = 0; p < 3; p++) {
+        lctx.beginPath()
+        lctx.arc(mid + 9 + p * 10, y + 64.5, 3.3, 0, Math.PI * 2)
+        lctx.fillStyle = p < pips
+          ? css(pips >= 2 ? EXHAUST : APPROACH_FAIR, pips === 3 ? 1 : pips === 2 ? 0.85 : 0.45)
+          : 'rgba(255,255,255,0.14)'
+        lctx.fill()
+      }
+    })
+  }
+
+  legendCache = { key, canvas, width: totalW, height: totalH }
+  return legendCache
+}
+
 function drawPadLegend(
   frame: DescentFrame,
   state: DescentState,
@@ -270,60 +350,16 @@ function drawPadLegend(
   const lowestPad = Math.max(...state.terrain.pads.map((p) => p.y))
   toScreen(camera, WORLD_WIDTH / 2, lowestPad, point)
   const cardH = 80
-  // Anchor the legend neatly near the bottom of the usable area (just above the
-  // thumb controls) so there is no dead void between the cave, legend, and buttons.
   const minTop = point.y + 34
   const maxTop = rect.bottom - cardH - 8
   if (minTop > maxTop) return
   const top = Math.min(maxTop, Math.max(minTop, maxTop - 10))
 
-  const gap = 10
-  const cardW = Math.min(118, (frame.width - 32 - gap * 2) / 3)
-  const startX = frame.width / 2 - (cardW * 3 + gap * 2) / 2
-  const tiers = [...state.terrain.pads].sort((a, b) => a.multiplier - b.multiplier)
+  const strip = getLegendStrip(frame, state)
   const fade = clamp(frame.view.time * 2.2, 0, 1)
-
   ctx.save()
   ctx.globalAlpha = fade
-  tiers.forEach((pad, i) => {
-    const colour = tierColour(pad.multiplier)
-    const x = startX + i * (cardW + gap)
-    const mid = x + cardW / 2
-
-    ctx.beginPath()
-    ctx.roundRect(x, top, cardW, cardH, 10)
-    ctx.fillStyle = 'rgba(10,13,24,0.86)'
-    ctx.fill()
-    ctx.strokeStyle = css(colour, pad.multiplier >= 8 ? 0.82 : 0.58)
-    ctx.lineWidth = pad.multiplier >= 8 ? 1.5 : 1
-    ctx.stroke()
-
-    ctx.fillStyle = css(colour)
-    ctx.font = `900 22px ${DISPLAY_FONT}`
-    ctx.fillText(`×${pad.multiplier}`, mid, top + 23)
-
-    ctx.font = `700 10px ${DISPLAY_FONT}`
-    ctx.fillStyle = css(LAMP, 0.74)
-    const sub = pad.multiplier >= 8 ? 'CHASM' : pad.multiplier >= 3 ? 'OUTPOST' : 'DEPOT'
-    ctx.fillText(sub, mid, top + 45)
-
-    // Fuel returned: 3 pips for the depot, 1 dim pip for trickle pads so the
-    // tank-vs-points trade reads at a single glance.
-    const refuel = padRefuel(pad.multiplier)
-    const pips = refuel >= 1 ? 3 : refuel >= 0.3 ? 2 : 1
-    ctx.fillStyle = css(LAMP, 0.65)
-    ctx.textAlign = 'right'
-    ctx.fillText('FUEL', mid - 4, top + 65)
-    ctx.textAlign = 'center'
-    for (let p = 0; p < 3; p++) {
-      ctx.beginPath()
-      ctx.arc(mid + 9 + p * 10, top + 64.5, 3.3, 0, Math.PI * 2)
-      ctx.fillStyle = p < pips
-        ? css(pips === 3 ? EXHAUST : APPROACH_FAIR, pips === 3 ? 1 : 0.55)
-        : 'rgba(255,255,255,0.14)'
-      ctx.fill()
-    }
-  })
+  ctx.drawImage(strip.canvas, frame.width / 2 - strip.width / 2, top - 2, strip.width, strip.height)
   ctx.restore()
 }
 

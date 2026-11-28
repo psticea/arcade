@@ -123,3 +123,91 @@ export function lampSprite(colour: Rgb, reach: number): LampSprite {
   lamp = { canvas, left: -halfWidth, top, width, height }
   return lamp
 }
+
+/**
+ * Cached vertical light-column sprite for pads: avoids per-frame
+ * `createLinearGradient` allocations on 3x phones.
+ */
+const beamCache = new Map<string, HTMLCanvasElement>()
+
+export function beamSprite(colour: Rgb): HTMLCanvasElement {
+  const key = `${colour[0] | 0},${colour[1] | 0},${colour[2] | 0}`
+  const cached = beamCache.get(key)
+  if (cached) return cached
+  if (beamCache.size > 24) beamCache.clear()
+
+  const canvas = document.createElement('canvas')
+  canvas.width = 32
+  canvas.height = 96
+  const ctx = canvas.getContext('2d')
+  if (ctx) {
+    const grad = ctx.createLinearGradient(0, 0, 0, canvas.height)
+    grad.addColorStop(0, css(colour, 0))
+    grad.addColorStop(0.68, css(colour, 0.36))
+    grad.addColorStop(1, css(colour, 1))
+    ctx.fillStyle = grad
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+  }
+  beamCache.set(key, canvas)
+  return canvas
+}
+
+/**
+ * Cached tapered thermal updraft plume sprite: silky organic widening column
+ * with luminous throat and feathered top, stamped in one `drawImage`.
+ */
+const plumeCache = new Map<string, HTMLCanvasElement>()
+
+export function plumeSprite(colour: Rgb, hotCore: Rgb): HTMLCanvasElement {
+  const key = `${colour[0] | 0},${colour[1] | 0},${colour[2] | 0}`
+  const cached = plumeCache.get(key)
+  if (cached) return cached
+  if (plumeCache.size > 16) plumeCache.clear()
+
+  const w = 96
+  const h = 192
+  const canvas = document.createElement('canvas')
+  canvas.width = w
+  canvas.height = h
+  const ctx = canvas.getContext('2d')
+  if (ctx) {
+    const cx = w / 2
+    const drawLayer = (widthScale: number, stops: [number, string][]) => {
+      ctx.beginPath()
+      const steps = 16
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps
+        const y = h - t * h
+        const half = (0.18 + 0.31 * Math.pow(t, 0.72)) * w * widthScale
+        const x = cx - half
+        if (i === 0) ctx.moveTo(x, y)
+        else ctx.lineTo(x, y)
+      }
+      for (let i = steps; i >= 0; i--) {
+        const t = i / steps
+        const y = h - t * h
+        const half = (0.18 + 0.31 * Math.pow(t, 0.72)) * w * widthScale
+        ctx.lineTo(cx + half, y)
+      }
+      ctx.closePath()
+      const grad = ctx.createLinearGradient(0, h, 0, 0)
+      for (const [at, col] of stops) grad.addColorStop(at, col)
+      ctx.fillStyle = grad
+      ctx.fill()
+    }
+
+    drawLayer(1.0, [
+      [0, css(colour, 0.42)],
+      [0.35, css(colour, 0.22)],
+      [0.78, css(colour, 0.06)],
+      [1, css(colour, 0)],
+    ])
+    drawLayer(0.54, [
+      [0, css(hotCore, 0.45)],
+      [0.42, css(colour, 0.26)],
+      [1, css(colour, 0)],
+    ])
+  }
+  plumeCache.set(key, canvas)
+  return canvas
+}

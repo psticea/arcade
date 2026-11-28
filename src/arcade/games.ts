@@ -34,8 +34,8 @@ export const GAMES: GameDefinition[] = [
       goal: 'Pick a pad, then land on it softly and upright, both feet on the deck. The opening grotto puts a wide ×1 depot right below you; deeper caverns shuffle the pads and close in.',
       ends: 'You hit rock or a pad faster than the safe speed, touch down on a pad leaning too far, hard-burn up into the roof, or run dry and come to rest anywhere but a pad.',
       scoring: [
-        'A landing pays 500 × pad value × run multiplier × softness × (1 + fuel remaining).',
-        'Pads are worth ×1, ×3 and ×8. The ×1 is a true fuel depot that refills a low tank in one stop; the ×3 outpost and ×8 chasm return only a trickle, so high scores come from alternating depots and chasms.',
+        'A landing pays 500 × pad value × run multiplier × softness × (1 + 1.2 × fuel remaining).',
+        'Pads differ in kind: ×1 is the rescue depot (3 pips when full, but sometimes half or dry — check each cavern!), ×3 is the sustainable outpost (2 pips normally, 3-pip fuel cache when the depot is dry), and ×8 is the high-stakes chasm gamble (1 pip).',
         'Floating survey cores add 900 × run multiplier and +10 fuel mid-flight; thermal updraft plumes in deeper caverns give free lift.',
         'A perfect landing — almost stopped, almost level — permanently adds 1 to your run multiplier.',
       ],

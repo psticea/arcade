@@ -41,21 +41,48 @@ function buzz(pattern: number | number[]): void {
   }
 }
 
-/** The game-over line: say what actually happened, in the pilot's terms. */
+/** The game-over line: say what actually happened AND what to try next from this run. */
 export function summaryFor(state: DescentState): string {
-  if (state.phase === 'stranded') {
-    return 'Out of fuel and stranded on bare rock. A dead-stick glide onto a pad would have refuelled you.'
+  const history = state.padHistory
+  let trailingChasms = 0
+  for (let i = history.length - 1; i >= 0 && history[i] === 8; i--) trailingChasms += 1
+
+  if (state.phase === 'stranded' || state.endedDry) {
+    if (trailingChasms >= 2) {
+      return `Ran dry after ${trailingChasms} chasms in a row — stop at a 3-pip depot or ×3 outpost to refuel before diving again.`
+    }
+    if (state.dryDepotsVisited > 0) {
+      return 'Tanks ran dry after visiting a low-supply depot — check the fuel pips on each cavern and take ×3 when the depot is dry.'
+    }
+    if (state.landings >= 2 && history.every((m) => m === 1)) {
+      return `Ran out after ${state.landings} depots — back-to-back depots yield less fuel; try ×3 or ×8 while the tank is full.`
+    }
+    if (state.landings === 0) {
+      return 'Tanks ran dry before touchdown. Pulse THRUST in short bursts and steer toward the glowing ×1 deck.'
+    }
+    if (state.phase === 'stranded') {
+      return 'Stranded dry on bare rock — watch the fuel pips and refuel at a 3-pip pad or ride ×3 before running low.'
+    }
+    return `Tanks ran dry on cavern ${state.cavern + 1} — refuel at a 3-pip depot or boosted ×3 outpost before pushing deeper.`
   }
+
   switch (state.crash) {
     case 'roof':
-      return 'Struck the roof too fast. The drone broke up.'
+      return 'Struck the roof too fast. Ease off HARD BURN near stalactites — normal THRUST never climbs fast enough to break the hull.'
     case 'tilted':
-      return 'Touched the pad leaning too far and tipped over.'
-    default:
-      if (state.endedDry) return 'Tanks ran dry and the drone fell.'
-      return (state.lastLanding?.padMultiplier ?? 0) > 0
-        ? 'Came down on the pad too fast. The legs gave way.'
-        : 'Hit the rock too fast. The drone broke up.'
+      return 'Touched the pad leaning too far. Let go of steer a beat before touchdown so the gyro levels your legs.'
+    default: {
+      const mult = state.lastLanding?.padMultiplier ?? 0
+      if (mult >= 8) {
+        return 'Came down in the ×8 chasm too fast. Brake above the spires before dropping into the shaft.'
+      }
+      if (mult > 0) {
+        return `Came down on the ×${mult} pad too fast. Pulse THRUST earlier until the velocity arrow turns dotted green.`
+      }
+      return state.landings === 0
+        ? 'Hit bare rock too fast. Steer gently over the glowing ×1 pad and tap THRUST to soften your drop.'
+        : 'Hit rock too fast. Hold SURVEY (↓) to pause time and pick a clear approach to your pad.'
+    }
   }
 }
 
