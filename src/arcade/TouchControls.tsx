@@ -82,6 +82,18 @@ export function TouchControls({ keys, actionLabel, tapAnywhere, layout, labels, 
         </button>
       ) : layout === 'split' ? (
         <SplitControls uses={uses} bind={bind} labels={labels} actionLabel={actionLabel} />
+      ) : layout === 'swipe' ? (
+        // The game reads swipes on the playfield itself; only its verb needs a button.
+        uses('space') && (
+          <div className="touch-split">
+            <span />
+            <div className="touch-power">
+              <button type="button" className="touch-thrust" {...bind('space')}>
+                {actionLabel}
+              </button>
+            </div>
+          </div>
+        )
       ) : (
         <div className="touch-pad">
           <div className="touch-dpad">

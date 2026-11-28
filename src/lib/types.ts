@@ -124,9 +124,12 @@ export interface GameDefinition {
    * `dpad` is the default cross plus an action button. `split` puts steering
    * under the left thumb and power under the right, which is the only layout
    * that works for a game needing both at once — a cross forces one thumb to
-   * cover two axes and the other to reach across the screen.
+   * cover two axes and the other to reach across the screen. `swipe` is for
+   * games that steer by swiping the playfield themselves: no d-pad, just the
+   * action button in the right thumb's corner, and the canvas keeps its full
+   * height.
    */
-  touchLayout?: 'dpad' | 'split'
+  touchLayout?: 'dpad' | 'split' | 'swipe'
   /** Labels for the `split` layout's right-hand cluster. */
   touchLabels?: { primary: string; secondary?: string; tertiary?: string }
   /** Goal, story, scoring and controls, shown before the game starts. */

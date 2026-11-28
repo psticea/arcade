@@ -56,4 +56,13 @@ describe('TouchControls multi-touch', () => {
     fireEvent(surface, pointer('pointerup', 2))
     expect(log.at(-1)).toBe('keyup:Space')
   })
+
+  it('the swipe layout shows only the action button, with no d-pad', () => {
+    render(
+      <TouchControls keys={['left', 'right', 'up', 'down', 'space']} actionLabel="BANK" layout="swipe" onPause={() => {}} />,
+    )
+    expect(screen.getByText('BANK')).toBeTruthy()
+    expect(screen.queryByText('◀')).toBeNull()
+    expect(screen.queryByText('▲')).toBeNull()
+  })
 })

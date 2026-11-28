@@ -47,7 +47,8 @@ export function GameHost({ game, modeId, onExit }: Props) {
   // split layout tucks into the bottom corners instead, so it can overlay a
   // full-height canvas — which matters most for the game that uses it, where
   // vertical room is the thing being flown through.
-  const showsPad = touch && game.touchKeys.length > 1 && game.touchLayout !== 'split'
+  const showsPad = touch && game.touchKeys.length > 1
+    && game.touchLayout !== 'split' && game.touchLayout !== 'swipe'
 
   // Mount the game module. Re-runs on restart via runKey.
   useEffect(() => {
