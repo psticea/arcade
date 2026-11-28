@@ -7,6 +7,7 @@ import {
 import { hash2, hash3, fbm2 } from '../../../lib/noise.ts'
 import { css, shade } from './palette.ts'
 import type { DescentFrame } from './frame.ts'
+import { stampGlow } from './sprites.ts'
 
 /**
  * The cave.
@@ -25,16 +26,65 @@ const BEDDING = 2.6
 
 export interface CavernArt {
   /** Parallax silhouettes behind the playfield, one entry per layer. */
-  layers: { offset: number; depth: number; amplitude: number }[]
+  layers: ParallaxLayer[]
 }
+
+interface ParallaxLayer {
+  offset: number
+  depth: number
+  amplitude: number
+  /** Noise per lattice step, cached: it never changes, so it is computed once. */
+  floor: Map<number, number>
+  roof: Map<number, number>
+}
+
+const PARALLAX_STEP = 1.4
 
 export function createCavernArt(): CavernArt {
   return {
     layers: [
-      { offset: 137.4, depth: 0.32, amplitude: 1.5 },
-      { offset: 61.9, depth: 0.56, amplitude: 1.2 },
+      { offset: 137.4, depth: 0.32, amplitude: 1.5, floor: new Map(), roof: new Map() },
+      { offset: 61.9, depth: 0.56, amplitude: 1.2, floor: new Map(), roof: new Map() },
     ],
   }
+}
+
+function parallaxWobble(layer: ParallaxLayer, k: number, roof: boolean): number {
+  const cache = roof ? layer.roof : layer.floor
+  let value = cache.get(k)
+  if (value === undefined) {
+    const x = k * PARALLAX_STEP
+    value = roof
+      ? fbm2(x * 0.07 + layer.offset * 1.7, 90 + layer.offset * 0.2, 2) - 0.5
+      : fbm2(x * 0.06 + layer.offset, layer.offset * 0.4, 2) - 0.5
+    cache.set(k, value)
+  }
+  return value
+}
+
+/**
+ * Bedding-plane drift for one terrain, per band and sample. Static for the
+ * life of a cavern, and the single most expensive thing the cave used to
+ * recompute every frame, so it is built once when the terrain first appears.
+ */
+const beddingCache = new WeakMap<Terrain, { floor: Float32Array[]; roof: Float32Array[] }>()
+const BEDDING_BANDS = 7
+
+function beddingDrift(terrain: Terrain, roof: boolean): Float32Array[] {
+  let cached = beddingCache.get(terrain)
+  if (!cached) {
+    const build = (salt: number) => Array.from({ length: BEDDING_BANDS + 1 }, (_, band) => {
+      const row = new Float32Array(terrain.heights.length)
+      for (let i = 0; i < row.length; i++) {
+        const x = i * TERRAIN_STEP
+        row[i] = (fbm2(x * 0.028 + band * 12.7 + salt, band * 3.1, 2) - 0.5) * BEDDING * 1.8
+      }
+      return row
+    })
+    cached = { floor: build(0), roof: build(0) }
+    beddingCache.set(terrain, cached)
+  }
+  return roof ? cached.roof : cached.floor
 }
 
 /**
@@ -47,29 +97,34 @@ export function createCavernArt(): CavernArt {
 export function drawParallax(frame: DescentFrame, art: CavernArt, terrain: Terrain): void {
   const { ctx, palette } = frame
 
+  const first = Math.floor((frame.viewLeft - 10) / PARALLAX_STEP)
+  const last = Math.ceil((frame.viewRight + 10) / PARALLAX_STEP)
+
   for (const layer of art.layers) {
     const drift = (1 - layer.depth) * 14
     ctx.beginPath()
-    ctx.moveTo(frame.viewLeft - 10, WORLD_HEIGHT + 20)
-    for (let x = frame.viewLeft - 10; x <= frame.viewRight + 10; x += 1.4) {
+    ctx.moveTo(first * PARALLAX_STEP, WORLD_HEIGHT + 200)
+    for (let k = first; k <= last; k++) {
+      const x = k * PARALLAX_STEP
       const base = sampleFloor(terrain, x + drift)
-      const wobble = (fbm2(x * 0.06 + layer.offset, layer.offset * 0.4, 2) - 0.5) * 9 * layer.amplitude
+      const wobble = parallaxWobble(layer, k, false) * 9 * layer.amplitude
       ctx.lineTo(x, base + wobble * 0.6 - 4 * (1 - layer.depth))
     }
-    ctx.lineTo(frame.viewRight + 10, WORLD_HEIGHT + 20)
+    ctx.lineTo(last * PARALLAX_STEP, WORLD_HEIGHT + 200)
     ctx.closePath()
     ctx.fillStyle = shade(palette.haze, -0.25 + layer.depth * 0.42)
     ctx.fill()
 
     // The matching roof, so the far cave is a cave rather than a horizon.
     ctx.beginPath()
-    ctx.moveTo(frame.viewLeft - 10, -30)
-    for (let x = frame.viewLeft - 10; x <= frame.viewRight + 10; x += 1.4) {
+    ctx.moveTo(first * PARALLAX_STEP, -200)
+    for (let k = first; k <= last; k++) {
+      const x = k * PARALLAX_STEP
       const base = sampleRoof(terrain, x + drift)
-      const wobble = (fbm2(x * 0.07 + layer.offset * 1.7, 90 + layer.offset * 0.2, 2) - 0.5) * 7 * layer.amplitude
+      const wobble = parallaxWobble(layer, k, true) * 7 * layer.amplitude
       ctx.lineTo(x, base + wobble * 0.6 + 3 * (1 - layer.depth))
     }
-    ctx.lineTo(frame.viewRight + 10, -30)
+    ctx.lineTo(last * PARALLAX_STEP, -200)
     ctx.closePath()
     ctx.fillStyle = shade(palette.haze, -0.3 + layer.depth * 0.42)
     ctx.fill()
@@ -95,9 +150,9 @@ function floorPath(frame: DescentFrame, terrain: Terrain): void {
   const to = Math.min(terrain.heights.length - 1, Math.ceil((frame.viewRight + 4) / TERRAIN_STEP))
 
   ctx.beginPath()
-  ctx.moveTo(from * TERRAIN_STEP, WORLD_HEIGHT + 30)
+  ctx.moveTo(from * TERRAIN_STEP, WORLD_HEIGHT + 200)
   for (let i = from; i <= to; i++) ctx.lineTo(i * TERRAIN_STEP, terrain.heights[i] ?? WORLD_HEIGHT)
-  ctx.lineTo(to * TERRAIN_STEP, WORLD_HEIGHT + 30)
+  ctx.lineTo(to * TERRAIN_STEP, WORLD_HEIGHT + 200)
   ctx.closePath()
 }
 
@@ -107,15 +162,51 @@ function roofPath(frame: DescentFrame, terrain: Terrain): void {
   const to = Math.min(terrain.ceilings.length - 1, Math.ceil((frame.viewRight + 4) / TERRAIN_STEP))
 
   ctx.beginPath()
-  ctx.moveTo(from * TERRAIN_STEP, -40)
+  ctx.moveTo(from * TERRAIN_STEP, -200)
   for (let i = from; i <= to; i++) ctx.lineTo(i * TERRAIN_STEP, terrain.ceilings[i] ?? 0)
-  ctx.lineTo(to * TERRAIN_STEP, -40)
+  ctx.lineTo(to * TERRAIN_STEP, -200)
   ctx.closePath()
 }
 
 export function drawCavern(frame: DescentFrame, terrain: Terrain): void {
   drawMass(frame, terrain, false)
   drawMass(frame, terrain, true)
+  drawWalls(frame, terrain)
+}
+
+/**
+ * The cavern's side walls.
+ *
+ * The drone bounces off x = 0 and x = WORLD_WIDTH, so those are rock, and on a
+ * portrait screen the overview shows well past them. Drawing them as solid
+ * rock with a lit face is honest about the collision and keeps the cave from
+ * reading as a rectangle pasted on black.
+ */
+function drawWalls(frame: DescentFrame, terrain: Terrain): void {
+  const { ctx, palette } = frame
+  const reach = 400
+  const last = terrain.heights.length - 1
+  const sides: [number, number, number, number][] = [
+    [0, -1, terrain.ceilings[0] ?? 0, terrain.heights[0] ?? WORLD_HEIGHT],
+    [WORLD_WIDTH, 1, terrain.ceilings[last] ?? 0, terrain.heights[last] ?? WORLD_HEIGHT],
+  ]
+  for (const [x, direction, roof, floor] of sides) {
+    if (direction < 0 && frame.viewLeft > x) continue
+    if (direction > 0 && frame.viewRight < x) continue
+    const outer = x + direction * reach
+    const body = ctx.createLinearGradient(x, 0, x + direction * 12, 0)
+    body.addColorStop(0, shade(palette.rock, -0.42))
+    body.addColorStop(1, css(palette.rockDark))
+    ctx.fillStyle = body
+    ctx.fillRect(Math.min(x, outer), -reach, reach, reach * 2)
+
+    ctx.strokeStyle = css(palette.rim, 0.45)
+    ctx.lineWidth = Math.max(0.13, 1.3 / frame.scale)
+    ctx.beginPath()
+    ctx.moveTo(x, roof)
+    ctx.lineTo(x, floor)
+    ctx.stroke()
+  }
 }
 
 /**
@@ -178,8 +269,8 @@ function drawArris(frame: DescentFrame, profile: number[], rimDirection: number)
     const distance = Math.hypot(midX - frame.lightX, midY - frame.lightY)
     const lit = Math.max(0, 1 - distance / reach)
     // Never fully dark: the edge the pilot flies against has to stay findable
-    // even when the lamp is pointing somewhere else.
-    const alpha = 0.2 + lit * lit * 0.75
+    // even when the lamp is pointing somewhere else, and on a dim phone screen.
+    const alpha = 0.38 + lit * lit * 0.6
 
     ctx.beginPath()
     for (let i = start; i <= end; i++) {
@@ -189,7 +280,7 @@ function drawArris(frame: DescentFrame, profile: number[], rimDirection: number)
       else ctx.lineTo(x, y)
     }
     ctx.strokeStyle = css(palette.rim, alpha)
-    ctx.lineWidth = 0.13
+    ctx.lineWidth = Math.max(0.13, 1.3 / frame.scale)
     ctx.lineJoin = 'round'
     ctx.lineCap = 'round'
     ctx.stroke()
@@ -228,11 +319,11 @@ function drawBedding(frame: DescentFrame, terrain: Terrain, roof: boolean): void
   const from = Math.max(0, Math.floor((frame.viewLeft - 4) / TERRAIN_STEP))
   const to = Math.min(profile.length - 1, Math.ceil((frame.viewRight + 4) / TERRAIN_STEP))
   const step = 3
-  const bands = 7
+  const bands = BEDDING_BANDS
+  const drifts = beddingDrift(terrain, roof)
 
   const offsetAt = (i: number, band: number): number => {
-    const x = i * TERRAIN_STEP
-    const drift = (fbm2(x * 0.028 + band * 12.7, band * 3.1, 2) - 0.5) * BEDDING * 1.8
+    const drift = drifts[band]?.[i] ?? 0
     return (profile[i] ?? 0) + direction * (band * BEDDING * (0.75 + band * 0.1) + drift)
   }
 
@@ -318,17 +409,15 @@ function drawSeams(frame: DescentFrame, terrain: Terrain, roof: boolean): void {
 
     // Seams light the rock around them, faintly. It is not enough to fly by,
     // which is the point: it shows you the cave without showing you the pad.
-    const halo = light.createRadialGradient(x, y, 0, x, y, length * 2.2)
-    halo.addColorStop(0, css(palette.seam, 0.26 * pulse))
-    halo.addColorStop(1, css(palette.seam, 0))
-    light.fillStyle = halo
-    light.fillRect(x - length * 2.2, y - length * 2.2, length * 4.4, length * 4.4)
+    stampGlow(light, palette.seam, x, y, length * 2.2, 0.3 * pulse)
   }
 }
 
 /** Dust hanging in the air, drawn where the lamp can catch it. */
 export function drawAirborneDust(frame: DescentFrame): void {
   const { ctx, palette, view } = frame
+  // Zoomed out, every mote is under a pixel: skip a thousand cells of hashing.
+  if (frame.scale < 9) return
   const cell = 3.5
   const first = Math.floor(frame.viewLeft / cell)
   const last = Math.ceil(frame.viewRight / cell)

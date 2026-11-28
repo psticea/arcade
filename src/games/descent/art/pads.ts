@@ -1,24 +1,28 @@
 import { approachQuality, padAt, type DescentState, type Pad } from '../simulation.ts'
-import { approachColour, css, shade, type Rgb } from './palette.ts'
+import { approachColour, css, shade, tierColour, type Rgb } from './palette.ts'
 import type { DescentFrame } from './frame.ts'
+import { stampGlow } from './sprites.ts'
 
 /**
  * Landing pads.
  *
  * A pad is the only engineered thing in the cave, so it is the only thing with
  * straight lines: a steel deck on driven legs, chevrons pointing at the centre,
- * and a beacon at each end. The beacons carry the entire instrument panel — the
- * pad the drone is over turns green, amber or red for the current approach, and
- * that colour *is* the velocity and attitude readout the game refuses to print
- * as a number.
+ * a beacon at each end, and a column of light standing up off it so it can be
+ * found from across the cavern. The column carries the pad's worth as colour;
+ * the deck and beacons of the pad under the drone switch to the approach
+ * colour — green, amber, red — which *is* the velocity and attitude readout
+ * the game refuses to print as a number.
  */
 
-/** Pixels of deck thickness, in world units. */
+/** Deck thickness, in world units. */
 const DECK = 0.42
+/** How far the light column rises off a pad, in world units. */
+const BEAM = 16
 
 export function drawPads(frame: DescentFrame, state: DescentState): void {
-  const quality = approachQuality(state)
-  const target = padAt(state.terrain, state.ship.x)
+  const quality = state.holding ? 1 : approachQuality(state)
+  const target = state.holding ? undefined : padAt(state.terrain, state.ship.x)
 
   for (const pad of state.terrain.pads) {
     if (pad.right < frame.viewLeft - 6 || pad.left > frame.viewRight + 6) continue
@@ -29,12 +33,31 @@ export function drawPads(frame: DescentFrame, state: DescentState): void {
 function drawPad(frame: DescentFrame, pad: Pad, isTarget: boolean, quality: number): void {
   const { ctx, palette, view } = frame
   const width = pad.right - pad.left
-  const colour: Rgb = isTarget ? approachColour(quality) : palette.seam
-  const strength = isTarget ? 1 : 0.42
+  const tier = tierColour(pad.multiplier)
+  const colour: Rgb = isTarget ? approachColour(quality) : tier
+  const strength = isTarget ? 1 : 0.7
+  const glow = frame.glow
+  const light = frame.light
 
-  // --- Structure --------------------------------------------------------------
-  // Legs driven into the rock. They read instantly as "someone built this",
-  // which is what separates a pad from a flat bit of cave.
+  // --- Light column -------------------------------------------------------------
+  // Rising off the deck in the pad's worth colour. Drawn into the light map so
+  // it lights the rock either side, and faintly into bloom so it reads as air
+  // glowing rather than a stripe painted on the scene.
+  const shimmer = 0.85 + Math.sin(view.time * 1.7 + pad.multiplier) * 0.15
+  const column = light.createLinearGradient(0, pad.y - BEAM, 0, pad.y)
+  column.addColorStop(0, css(tier, 0))
+  column.addColorStop(0.7, css(tier, 0.16 * shimmer))
+  column.addColorStop(1, css(tier, 0.42 * shimmer))
+  light.fillStyle = column
+  light.fillRect(pad.left - 0.6, pad.y - BEAM, width + 1.2, BEAM)
+
+  const haze = glow.createLinearGradient(0, pad.y - BEAM * 0.8, 0, pad.y)
+  haze.addColorStop(0, css(tier, 0))
+  haze.addColorStop(1, css(tier, 0.2 * shimmer))
+  glow.fillStyle = haze
+  glow.fillRect(pad.left + width * 0.1, pad.y - BEAM * 0.8, width * 0.8, BEAM * 0.8)
+
+  // --- Structure ----------------------------------------------------------------
   ctx.strokeStyle = css(palette.rockDark, 0.95)
   ctx.lineWidth = 0.18
   ctx.beginPath()
@@ -46,14 +69,14 @@ function drawPad(frame: DescentFrame, pad: Pad, isTarget: boolean, quality: numb
   ctx.stroke()
 
   const deck = ctx.createLinearGradient(0, pad.y - DECK, 0, pad.y + DECK)
-  deck.addColorStop(0, shade(palette.rim, -0.28))
-  deck.addColorStop(0.5, shade(palette.rockDark, 0.25))
+  deck.addColorStop(0, shade(palette.rim, -0.2))
+  deck.addColorStop(0.5, shade(palette.rockDark, 0.3))
   deck.addColorStop(1, css(palette.rockDark))
   ctx.fillStyle = deck
   ctx.fillRect(pad.left, pad.y - DECK * 0.5, width, DECK)
 
   // Chevrons pointing at the touchdown point, tightening on the richer pads.
-  ctx.strokeStyle = css(colour, 0.35 * strength)
+  ctx.strokeStyle = css(colour, 0.45 * strength)
   ctx.lineWidth = 0.1
   const chevrons = pad.multiplier === 8 ? 2 : pad.multiplier === 3 ? 3 : 4
   ctx.beginPath()
@@ -67,20 +90,25 @@ function drawPad(frame: DescentFrame, pad: Pad, isTarget: boolean, quality: numb
   }
   ctx.stroke()
 
-  // --- The lit deck edge ------------------------------------------------------
-  ctx.strokeStyle = css(colour, 0.9 * strength)
-  ctx.lineWidth = 0.13
+  // --- The lit deck edge --------------------------------------------------------
+  ctx.strokeStyle = css(colour, 0.95 * strength)
+  ctx.lineWidth = 0.16
   ctx.beginPath()
   ctx.moveTo(pad.left, pad.y - DECK * 0.5)
   ctx.lineTo(pad.right, pad.y - DECK * 0.5)
   ctx.stroke()
 
-  // --- Beacons ----------------------------------------------------------------
+  glow.strokeStyle = css(colour, 0.6 * strength)
+  glow.lineWidth = 0.3
+  glow.beginPath()
+  glow.moveTo(pad.left, pad.y - DECK * 0.5)
+  glow.lineTo(pad.right, pad.y - DECK * 0.5)
+  glow.stroke()
+
+  // --- Beacons --------------------------------------------------------------------
   // They sweep inward, so the pair reads as an approach path rather than two
   // lamps. The target pad's beacons run faster the worse the approach is.
   const urgency = isTarget ? 1 + (1 - quality) * 2.6 : 1
-  const glow = frame.glow
-  const light = frame.light
 
   for (const side of [-1, 1]) {
     const x = side < 0 ? pad.left : pad.right
@@ -96,33 +124,13 @@ function drawPad(frame: DescentFrame, pad: Pad, isTarget: boolean, quality: numb
     ctx.stroke()
 
     const bulb = 0.16 + flash * 0.1
-    ctx.fillStyle = css(colour, (0.5 + flash * 0.5) * strength)
+    ctx.fillStyle = css(colour, (0.55 + flash * 0.45) * strength)
     ctx.beginPath()
     ctx.arc(x, pad.y - mast, bulb, 0, Math.PI * 2)
     ctx.fill()
 
-    glow.fillStyle = css(colour, (0.28 + flash * 0.62) * strength)
-    glow.beginPath()
-    glow.arc(x, pad.y - mast, bulb * 2.1, 0, Math.PI * 2)
-    glow.fill()
-
-    const reach = 3.6 + flash * 2.4
-    const halo = light.createRadialGradient(x, pad.y - mast, 0, x, pad.y - mast, reach)
-    halo.addColorStop(0, css(colour, (0.35 + flash * 0.4) * strength))
-    halo.addColorStop(1, css(colour, 0))
-    light.fillStyle = halo
-    light.fillRect(x - reach, pad.y - mast - reach, reach * 2, reach * 2)
-  }
-
-  // --- Worth ------------------------------------------------------------------
-  // Value as pips on the deck: still no text anywhere in the world.
-  const pips = pad.multiplier === 8 ? 3 : pad.multiplier === 3 ? 2 : 1
-  ctx.fillStyle = css(colour, 0.85 * strength)
-  for (let i = 0; i < pips; i++) {
-    const x = pad.left + width * ((i + 1) / (pips + 1))
-    ctx.beginPath()
-    ctx.arc(x, pad.y + DECK * 0.9, 0.11, 0, Math.PI * 2)
-    ctx.fill()
+    stampGlow(glow, colour, x, pad.y - mast, bulb * 2.4, (0.4 + flash * 0.6) * strength)
+    stampGlow(light, colour, x, pad.y - mast, 3.6 + flash * 2.4, (0.4 + flash * 0.4) * strength)
   }
 
   if (isTarget) {
@@ -130,7 +138,7 @@ function drawPad(frame: DescentFrame, pad: Pad, isTarget: boolean, quality: numb
     // peripheral vision without adding another symbol to read.
     const wash = light.createLinearGradient(0, pad.y - 7, 0, pad.y)
     wash.addColorStop(0, css(colour, 0))
-    wash.addColorStop(1, css(colour, 0.3))
+    wash.addColorStop(1, css(colour, 0.32))
     light.fillStyle = wash
     light.fillRect(pad.left - 1, pad.y - 7, width + 2, 7)
   }

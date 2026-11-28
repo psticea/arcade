@@ -34,17 +34,38 @@ with combo, not length, so success is what makes it harder.
 Modes: **ENDLESS**, and **SPRINT 60** for a legible score-attack board.
 
 ### DESCENT — *no instruments*
-A survey drone landing in procedurally generated caverns. The camera is locked to
-the ship, so rotating swings the entire world around you. There is **no numeric
-readout anywhere**: velocity is a vector line drawn from the nose, the target pad
-glows green/amber/red by live approach quality, and fuel is the length of the
-flame. Rotation has no damping — stopping a spin means deliberately
-counter-rotating.
+A survey drone landing in procedurally generated caverns, lit only by its own
+lamp. There is **no numeric readout in the world**: velocity is a vector line
+drawn from the hull, the pad under you glows green/amber/red by live approach
+quality, fuel is the length of the flame, and a radar-altimeter pip speeds up and
+changes pitch as you come down over a pad. Pad worth is the one thing written
+down, because choosing a pad is the decision the game turns on.
 
-Three pads per cavern (×1 wide, ×3 medium, ×8 narrow, sunk in a chasm between
-spires). A **perfect landing** adds +1 to a permanent run multiplier applied to
-every later landing, so one good touchdown compounds for the rest of the run.
-Fuel is a single budget across the whole expedition — there are no refills.
+Each cavern opens on the whole cave with the drone holding station at the top;
+it drops when you first touch a control. In flight the camera follows the drone,
+zoomed by altitude and banked only slightly, and SURVEY pulls back to the whole
+cave again. Framing fits width *or* height, whichever is tighter, so a portrait
+phone sees the full cavern rather than a slit, and the shot stays clear of the
+HUD and the thumb controls.
+
+Steering is rate-controlled: holding ◀/▶ leans the drone and letting go stops the
+turn, after which a gyro eases it back to level. The lean is capped, so a held
+thumb cannot flip it.
+
+Three pads per cavern, in any order: ×1 wide, ×3 medium, ×8 narrow and sunk in a
+chasm between spires. The ×1 is a fuel depot and gives back about twice the fuel
+of the ×8, so the right pad depends on the tank and on where you are. Both feet
+must be on the deck. A **perfect landing** adds +1 to a permanent run multiplier
+applied to every later landing, so one good touchdown compounds for the rest of
+the run.
+
+Only hard contact ends a run: hitting anything faster than the safe speed,
+touching down on a pad leaning too far, or flying up into the roof too fast. A
+slow touch on bare rock just bumps, and you can lift off again. Fuel is the run's
+clock — landings return some of it, less the deeper you go. Run dry and the
+engine dies: glide onto a pad and you are refuelled; come to rest anywhere else
+and you are stranded. When a run ends, the wreck plays out for a beat before the
+score screen.
 
 Modes: **EXPEDITION**, and **DAILY** (everyone flies the same caverns).
 
@@ -190,7 +211,10 @@ would not show up while playing the game the way it was meant to be played:
   hot-chasing line must outscore the safe line by more than 2×, or the greed loop
   is not doing its job.
 - **DESCENT** — a PD autopilot must land on at least 9 of 12 seeds, which is what
-  proves the flight model is actually flyable rather than merely coherent.
+  proves the flight model is actually flyable rather than merely coherent; given
+  the same spread of aiming errors it must land the wide pad more often than the
+  ×8; and holding THRUST from the first frame must never hit the roof within a
+  second, so a new player always has time to react.
 - **WADDLE** — a lookahead bot must get all six ducklings home on level 1 on at
   least 14 of 20 seeds, and every generated lane must leave a crossable gap.
 - **BALLAST** — headless policy runs assert that **no strategy dominates**: sitting

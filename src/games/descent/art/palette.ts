@@ -57,10 +57,10 @@ const HAZE: Stop[] = [
  * which would throw away the reason the game is dark in the first place.
  */
 const AMBIENT: Stop[] = [
-  { at: 0, color: [96, 108, 136] },
-  { at: 4, color: [96, 88, 114] },
-  { at: 9, color: [96, 72, 84] },
-  { at: 16, color: [84, 60, 68] },
+  { at: 0, color: [132, 142, 170] },
+  { at: 4, color: [130, 122, 150] },
+  { at: 9, color: [128, 106, 118] },
+  { at: 16, color: [116, 92, 100] },
 ]
 
 /** Mineral seams. The only saturated colour in the rock, and it shifts by depth. */
@@ -115,6 +115,19 @@ export const APPROACH_FAIR: Rgb = [255, 206, 96]
 export const APPROACH_BAD: Rgb = [255, 82, 106]
 export const HULL: Rgb = [206, 214, 232]
 export const HULL_DARK: Rgb = [44, 52, 68]
+
+/**
+ * Pad worth, as colour. These are the one choice the game asks of you every
+ * cavern, so they need to be told apart at a glance from across the cave and
+ * on a small screen: cool, then violet, then gold for the pad worth the risk.
+ */
+export const TIER_1: Rgb = [128, 222, 255]
+export const TIER_3: Rgb = [196, 156, 255]
+export const TIER_8: Rgb = [255, 208, 92]
+
+export function tierColour(multiplier: number): Rgb {
+  return multiplier >= 8 ? TIER_8 : multiplier >= 3 ? TIER_3 : TIER_1
+}
 
 /** Colour for the current approach quality: the only instrument in the game. */
 export function approachColour(quality: number): Rgb {
