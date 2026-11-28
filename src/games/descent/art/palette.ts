@@ -21,16 +21,16 @@ const ROCK: Stop[] = [
   { at: 0, color: [138, 148, 166] },
   { at: 3, color: [146, 136, 140] },
   { at: 6, color: [158, 124, 112] },
-  { at: 10, color: [168, 112, 94] },
-  { at: 16, color: [150, 92, 82] },
+  { at: 10, color: [184, 112, 84] },
+  { at: 16, color: [176, 96, 78] },
 ]
 
 /** Rock deep in the mass. Never pure black: the cave still has to read as a place. */
 const ROCK_DARK: Stop[] = [
   { at: 0, color: [30, 36, 50] },
   { at: 6, color: [36, 30, 38] },
-  { at: 12, color: [42, 26, 28] },
-  { at: 16, color: [38, 22, 24] },
+  { at: 12, color: [36, 20, 24] },
+  { at: 16, color: [30, 16, 22] },
 ]
 
 /** The lit arris along the top of every rock mass. */
@@ -45,8 +45,8 @@ const ROCK_RIM: Stop[] = [
 const HAZE: Stop[] = [
   { at: 0, color: [44, 56, 82] },
   { at: 5, color: [52, 46, 66] },
-  { at: 10, color: [60, 40, 48] },
-  { at: 16, color: [50, 32, 38] },
+  { at: 10, color: [58, 36, 52] },
+  { at: 16, color: [50, 28, 48] },
 ]
 
 /**
@@ -57,10 +57,10 @@ const HAZE: Stop[] = [
  * which would throw away the reason the game is dark in the first place.
  */
 const AMBIENT: Stop[] = [
-  { at: 0, color: [96, 108, 136] },
-  { at: 4, color: [96, 88, 114] },
-  { at: 9, color: [96, 72, 84] },
-  { at: 16, color: [84, 60, 68] },
+  { at: 0, color: [132, 142, 170] },
+  { at: 4, color: [130, 122, 150] },
+  { at: 9, color: [138, 112, 120] },
+  { at: 16, color: [132, 102, 112] },
 ]
 
 /** Mineral seams. The only saturated colour in the rock, and it shifts by depth. */
@@ -115,6 +115,19 @@ export const APPROACH_FAIR: Rgb = [255, 206, 96]
 export const APPROACH_BAD: Rgb = [255, 82, 106]
 export const HULL: Rgb = [206, 214, 232]
 export const HULL_DARK: Rgb = [44, 52, 68]
+
+/**
+ * Pad worth, as colour. These are the one choice the game asks of you every
+ * cavern, so they need to be told apart at a glance from across the cave and
+ * on a small screen: cool, then violet, then gold for the pad worth the risk.
+ */
+export const TIER_1: Rgb = [128, 222, 255]
+export const TIER_3: Rgb = [196, 156, 255]
+export const TIER_8: Rgb = [255, 208, 92]
+
+export function tierColour(multiplier: number): Rgb {
+  return multiplier >= 8 ? TIER_8 : multiplier >= 3 ? TIER_3 : TIER_1
+}
 
 /** Colour for the current approach quality: the only instrument in the game. */
 export function approachColour(quality: number): Rgb {

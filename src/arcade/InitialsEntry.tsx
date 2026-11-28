@@ -9,6 +9,14 @@ interface Props {
   score: number
   onSubmit: (initials: string) => void
   touch?: boolean
+  /** Letters to start from — the last initials used — so confirming is one tap. */
+  initial?: string
+}
+
+function toIndices(initials: string | undefined): number[] {
+  // Saved initials are trimmed ("AB"), so pad them back with blanks, not A's.
+  const padded = initials ? initials.padEnd(3, ' ').slice(0, 3) : 'AAA'
+  return [...padded].map((character) => Math.max(0, ALPHABET.indexOf(character)))
 }
 
 /**
@@ -18,8 +26,8 @@ interface Props {
  * faster than React re-renders, and reading them from a stale closure meant a
  * quick triple-tap of SPACE never reached the commit.
  */
-export function InitialsEntry({ score, onSubmit, touch }: Props) {
-  const lettersRef = useRef([0, 0, 0])
+export function InitialsEntry({ score, onSubmit, touch, initial }: Props) {
+  const lettersRef = useRef(toIndices(initial))
   const positionRef = useRef(0)
   const submittedRef = useRef(false)
   const [, forceRender] = useReducer((n: number) => n + 1, 0)

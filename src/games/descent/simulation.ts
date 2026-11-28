@@ -29,32 +29,69 @@ export const SHIP_RADIUS = 0.75
 /** Half the distance between the landing legs, in world units. */
 export const LEG_SPREAD = 0.72
 
-export const GRAVITY = 3.2
-export const THRUST_ACCEL = 9
-export const THRUST_RAMP = 0.25
+export const GRAVITY = 2.7
+export const THRUST_ACCEL = 8.4
+export const THRUST_RAMP = 0.22
 export const HARD_BURN_MULTIPLIER = 2.2
-export const ROTATE_ACCEL = 3.4
-export const MAX_ANGULAR_VELOCITY = 2.6
+
+/**
+ * Steering is rate-controlled: holding a steer key turns the drone at a fixed
+ * rate, and letting go stops the turn. With nothing held a gyro eases the hull
+ * back to level. On a phone, with a thumb on a glass button, an undamped spin
+ * that has to be caught by counter-steering made the first ten seconds a coin
+ * toss; this keeps attitude a deliberate choice (lean to move, let go to
+ * settle) without making the drone fly itself.
+ */
+export const ROTATE_RATE = 2.1
+/** 1/s — how quickly the spin follows the steer keys. */
+export const ROTATE_RESPONSE = 14
+/** Gyro: rad/s of correction per radian of tilt, when no steer key is held. */
+export const LEVEL_GAIN = 2.4
+export const LEVEL_RATE = 1.2
+/** The hull never leans further than this, so a held thumb cannot flip it. */
+export const MAX_TILT = 1.2
 
 export const FUEL_CAPACITY = 100
 export const THRUST_BURN_RATE = 7
 export const HARD_BURN_RATE = 21
 
-export const MAX_SAFE_SPEED = 3.2
+export const MAX_SAFE_SPEED = 3.4
 export const MAX_SAFE_TILT = 0.36
 export const PERFECT_SPEED = 1.2
 export const PERFECT_TILT = 0.07
 
-/** Above this closing speed, touching the roof is a wreck rather than a scrape. */
-export const CEILING_SAFE_SPEED = 2.6
+/** How much of the closing speed a slow touch on bare rock gives back. */
+export const ROCK_RESTITUTION = 0.25
+/** Fraction of sliding speed kept per contact step, so the legs grip. */
+export const ROCK_GRIP = 0.86
+/** A dry drone sitting still on rock this long is stranded, and the run ends. */
+export const STRANDED_AFTER = 0.6
+/** How far a footpad may overhang the deck edge and still count as on it. */
+export const PAD_LIP = 0.12
+
+/** Above this upward speed, touching the roof is a wreck rather than a scrape. */
+export const CEILING_SAFE_SPEED = 4
+/**
+ * The main engine's climb governor. On THRUST alone the drone never rises
+ * faster than this, which is below CEILING_SAFE_SPEED: a new pilot who holds
+ * the big button and forgets to let go scrapes along the roof instead of
+ * dying on it. Only a HARD BURN can drive the drone up into rock hard enough
+ * to break it — the roof is a threat you choose, not one you stumble into.
+ */
+export const MAX_CLIMB = 3
+/** How quickly the governor bleeds off a climb left over from a hard burn. */
+export const GOVERNOR_BRAKE = 14
+/** How far below the roof each cavern starts, and how fast it drops when let go. */
+export const SPAWN_DEPTH = 5
+export const RELEASE_DROP = 1.2
 /** Altitude below which the exhaust starts pushing back off the rock. */
 export const GROUND_EFFECT_HEIGHT = 4.5
 export const GROUND_EFFECT_BOOST = 0.16
 
 /** Fuel returned by a landing, before the quality and perfection bonuses. */
-export const REFUEL_BASE = 22
-export const REFUEL_QUALITY = 26
-export const REFUEL_PERFECT = 16
+export const REFUEL_BASE = 16
+export const REFUEL_QUALITY = 20
+export const REFUEL_PERFECT = 12
 /**
  * How much of a landing's fuel actually makes it into the tanks, per cavern.
  *
@@ -64,8 +101,18 @@ export const REFUEL_PERFECT = 16
  * This is the clock, and it is one the player can hear ticking — the tank comes
  * back less full every time.
  */
-export const REFUEL_DECAY = 0.05
-export const REFUEL_FLOOR = 0.3
+export const REFUEL_DECAY = 0.06
+export const REFUEL_FLOOR = 0.2
+
+/**
+ * Fuel recovered also depends on the pad. The wide x1 is a depot; the x8 is a
+ * ledge in a chasm with little to give. Without this the x8 was simply better
+ * whenever you could hit it, and the only question was nerve. With it, the
+ * right pad depends on the tank: flush, go for points; running low, go home.
+ */
+export function padRefuel(multiplier: number): number {
+  return multiplier >= 8 ? 0.55 : multiplier >= 3 ? 0.85 : 1.15
+}
 
 /** The cave never pinches tighter than this between roof and floor. */
 export const MIN_CLEARANCE = 11
@@ -105,7 +152,10 @@ export interface DescentInput {
   hardBurn: boolean
 }
 
-export type DescentPhase = 'flying' | 'landed' | 'wrecked'
+export type DescentPhase = 'flying' | 'landed' | 'wrecked' | 'stranded'
+
+/** What ended the run, so the game-over line can say what actually happened. */
+export type CrashCause = 'impact' | 'tilted' | 'roof'
 
 export interface DescentState {
   ship: Ship
@@ -118,8 +168,23 @@ export interface DescentState {
   perfectLandings: number
   cavern: number
   phase: DescentPhase
+  /**
+   * The drone holds station at the top of each cavern until the pilot first
+   * touches a control, so every cave starts with a moment to read it.
+   */
+  holding: boolean
+  /**
+   * A hold is released only by a fresh press. A finger still on THRUST from the
+   * last landing (or SPACE from the start screen) must not skip the overview.
+   */
+  holdArmed: boolean
   /** Set on the frame a landing or wreck resolves, for the shell to react to. */
   lastLanding: LandingResult | undefined
+  crash: CrashCause | undefined
+  /** True when the tanks were already empty at the moment the run ended. */
+  endedDry: boolean
+  /** Seconds the drone has sat still on bare rock. */
+  restingFor: number
   surveying: boolean
   elapsed: number
   seed: number
@@ -134,6 +199,8 @@ export interface LandingResult {
   points: number
   /** Fuel actually recovered, after the capacity cap. */
   refuel: number
+  /** Came down on an empty tank — a dead-stick landing. */
+  onFumes: boolean
 }
 
 /**
@@ -208,7 +275,7 @@ function carvePads(heights: number[], rng: Rng, cavern: number): Pad[] {
   const specs: { width: number; multiplier: number }[] = [
     { width: 6 * SHIP_RADIUS * 2, multiplier: 1 },
     { width: 3 * SHIP_RADIUS * 2, multiplier: 3 },
-    { width: 1.6 * SHIP_RADIUS * 2, multiplier: 8 },
+    { width: 2 * SHIP_RADIUS * 2, multiplier: 8 },
   ]
 
   const pads: Pad[] = []
@@ -217,7 +284,15 @@ function carvePads(heights: number[], rng: Rng, cavern: number): Pad[] {
     { min: WORLD_WIDTH / 3 + 4, max: (WORLD_WIDTH * 2) / 3 - 4 },
     { min: (WORLD_WIDTH * 2) / 3 + 4, max: WORLD_WIDTH - 8 },
   ]
-  const order = rng.next() < 0.5 ? [0, 1, 2] : [2, 1, 0]
+  // Any tier can sit in any third of the cave, so the pad under the drop point
+  // is not always the same one and "nearest" is a different trade every time.
+  const order = [0, 1, 2]
+  for (let i = order.length - 1; i > 0; i--) {
+    const j = Math.floor(rng.next() * (i + 1))
+    const swap = order[i] ?? 0
+    order[i] = order[j] ?? 0
+    order[j] = swap
+  }
 
   specs.forEach((spec, index) => {
     const slot = slots[order[index] ?? index]
@@ -307,6 +382,26 @@ export function padAt(terrain: Terrain, x: number): Pad | undefined {
   return terrain.pads.find((pad) => x >= pad.left && x <= pad.right)
 }
 
+/**
+ * The pad both feet are standing on, if any.
+ *
+ * Checking only the hull's centre let a drone straddling the lip of the x8 —
+ * one foot on the deck, the other propped on the spire beside it — count as a
+ * landing while visibly hanging in the air.
+ */
+export function padUnderLegs(state: DescentState): Pad | undefined {
+  const { ship, terrain } = state
+  const span = Math.abs(Math.cos(ship.angle)) * LEG_SPREAD
+  const left = ship.x - span
+  const right = ship.x + span
+  // The lip allows a footpad to overhang the deck edge, but never to rest on
+  // the spire face beyond it: both feet must be on rock at deck level.
+  return terrain.pads.find((pad) =>
+    left >= pad.left - PAD_LIP && right <= pad.right + PAD_LIP
+    && terrainHeightAt(terrain, left) >= pad.y - 0.05
+    && terrainHeightAt(terrain, right) >= pad.y - 0.05)
+}
+
 /** Clearance between the drone's belly and the rock directly beneath it. */
 export function altitude(state: DescentState): number {
   return Math.max(0, terrainHeightAt(state.terrain, state.ship.x) - state.ship.y - SHIP_RADIUS)
@@ -324,22 +419,27 @@ export function createState(rng: Rng, seed: number): DescentState {
     perfectLandings: 0,
     cavern: 0,
     phase: 'flying',
+    holding: true,
+    holdArmed: false,
     lastLanding: undefined,
+    crash: undefined,
+    endedDry: false,
+    restingFor: 0,
     surveying: false,
     elapsed: 0,
     seed,
   }
 }
 
-/** Drop in below the roof, never inside it. */
+/** Drop in below the roof, never inside it, holding station until flown. */
 function spawnShip(rng: Rng, terrain: Terrain): Ship {
   const x = clamp(WORLD_WIDTH / 2 + rng.range(-8, 8), 6, WORLD_WIDTH - 6)
   const roof = terrainCeilingAt(terrain, x)
   return {
     x,
-    y: roof + 3.5,
-    vx: rng.range(-1.6, 1.6),
-    vy: 0.4,
+    y: roof + SPAWN_DEPTH,
+    vx: 0,
+    vy: 0,
     angle: 0,
     angularVelocity: 0,
     throttle: 0,
@@ -352,6 +452,9 @@ export function nextCavern(state: DescentState, rng: Rng): void {
   state.terrain = createTerrain(rng, state.cavern)
   state.ship = spawnShip(rng, state.terrain)
   state.phase = 'flying'
+  state.holding = true
+  state.holdArmed = false
+  state.restingFor = 0
   state.lastLanding = undefined
 }
 
@@ -362,6 +465,12 @@ export interface DescentEvents {
   outOfFuel?: boolean
   /** A survivable scrape along the roof. */
   scraped?: boolean
+  /** Closing speed of a survivable touch on bare rock. */
+  bumped?: number
+  /** The tanks are dry and the drone has come to rest off a pad. */
+  stranded?: boolean
+  /** The pilot took the controls and the drone left its holding position. */
+  released?: boolean
   /** 0..1 — how hard the exhaust is blowing dust off the rock below. */
   groundEffect?: number
 }
@@ -375,16 +484,38 @@ export function step(
   const events: DescentEvents = {}
   if (state.phase !== 'flying') return events
 
-  state.elapsed += dt
   state.surveying = input.survey
-
   const ship = state.ship
+  const steer = (input.rotateRight ? 1 : 0) - (input.rotateLeft ? 1 : 0)
 
-  // Rotation has no damping: stopping a spin means deliberately counter-rotating.
-  if (input.rotateLeft) ship.angularVelocity -= ROTATE_ACCEL * dt
-  if (input.rotateRight) ship.angularVelocity += ROTATE_ACCEL * dt
-  ship.angularVelocity = clamp(ship.angularVelocity, -MAX_ANGULAR_VELOCITY, MAX_ANGULAR_VELOCITY)
+  if (state.holding) {
+    const touching = steer !== 0 || input.thrust || input.hardBurn
+    if (!touching) state.holdArmed = true
+    if (!touching || !state.holdArmed) return events
+    state.holding = false
+    events.released = true
+    // The hoist lets go: the drone starts falling, so a pilot who presses and
+    // holds THRUST first brakes the drop instead of rocketing into the roof.
+    ship.vy = RELEASE_DROP
+  }
+
+  // SURVEY stops the clock. It is a planning tool, and on a phone it sits under
+  // the same thumb as THRUST, so a survey that let the drone keep falling was a
+  // survey nobody could afford to use.
+  if (input.survey) return events
+
+  state.elapsed += dt
+
+  // Rate-controlled steering with a gyro that levels the hull when released.
+  const targetSpin = steer !== 0
+    ? steer * ROTATE_RATE
+    : clamp(-normaliseAngle(ship.angle) * LEVEL_GAIN, -LEVEL_RATE, LEVEL_RATE)
+  ship.angularVelocity += (targetSpin - ship.angularVelocity) * (1 - Math.exp(-ROTATE_RESPONSE * dt))
   ship.angle += ship.angularVelocity * dt
+  if (Math.abs(ship.angle) > MAX_TILT) {
+    ship.angle = Math.sign(ship.angle) * MAX_TILT
+    ship.angularVelocity = 0
+  }
 
   const wantsThrust = input.thrust || input.hardBurn
   const hasFuel = state.fuel > 0
@@ -415,6 +546,9 @@ export function step(
   }
 
   ship.vy += GRAVITY * dt
+  if (!input.hardBurn && ship.vy < -MAX_CLIMB) {
+    ship.vy = Math.min(-MAX_CLIMB, ship.vy + GOVERNOR_BRAKE * dt)
+  }
   ship.x += ship.vx * dt
   ship.y += ship.vy * dt
 
@@ -429,11 +563,11 @@ export function step(
 
   const roof = terrainCeilingAt(state.terrain, ship.x)
   if (ship.y - SHIP_RADIUS <= roof) {
-    // Drifting into the roof is a scrape. Driving into a stalactite is not.
-    const closing = Math.hypot(ship.vx, ship.vy)
+    // Drifting into the roof is a scrape. Driving up into a stalactite is not.
+    const closing = Math.max(0, -ship.vy)
     ship.y = roof + SHIP_RADIUS
     if (closing > CEILING_SAFE_SPEED) {
-      wreck(state, events)
+      wreck(state, events, 'roof')
       return events
     }
     ship.vy = Math.abs(ship.vy) * 0.3
@@ -443,7 +577,9 @@ export function step(
 
   const ground = groundUnderLegs(state)
   if (ship.y + SHIP_RADIUS >= ground) {
-    resolveContact(state, ground, events)
+    resolveContact(state, ground, events, dt)
+  } else {
+    state.restingFor = 0
   }
 
   return events
@@ -466,7 +602,7 @@ export function groundUnderLegs(state: DescentState): number {
   return highest
 }
 
-function wreck(state: DescentState, events: DescentEvents): void {
+function wreck(state: DescentState, events: DescentEvents, cause: CrashCause): void {
   const ship = state.ship
   const result: LandingResult = {
     padMultiplier: 0,
@@ -476,8 +612,11 @@ function wreck(state: DescentState, events: DescentEvents): void {
     perfect: false,
     points: 0,
     refuel: 0,
+    onFumes: state.fuel <= 0,
   }
   state.phase = 'wrecked'
+  state.crash = cause
+  state.endedDry = state.fuel <= 0
   state.lastLanding = result
   events.wrecked = result
   ship.vx = 0
@@ -486,62 +625,122 @@ function wreck(state: DescentState, events: DescentEvents): void {
   ship.throttle = 0
 }
 
-function resolveContact(state: DescentState, ground: number, events: DescentEvents): void {
+/**
+ * The drone has touched rock or a pad.
+ *
+ * Only two things end a run on contact: hitting anything faster than the safe
+ * speed, or putting down on a pad leaning too far to stay upright. A slow touch
+ * on bare rock just bumps — the legs take it and the drone can lift off again.
+ * Ending the run there punished not being able to see a pad, not bad flying.
+ */
+function resolveContact(state: DescentState, ground: number, events: DescentEvents, dt: number): void {
   const ship = state.ship
   ship.y = ground - SHIP_RADIUS
-  ship.throttle = 0
 
   const speed = Math.hypot(ship.vx, ship.vy)
   const tilt = Math.abs(normaliseAngle(ship.angle))
-  const pad = padAt(state.terrain, ship.x)
+  const pad = padUnderLegs(state)
 
+  if (speed > MAX_SAFE_SPEED) {
+    wreck(state, events, 'impact')
+    if (state.lastLanding) state.lastLanding.padMultiplier = pad?.multiplier ?? 0
+    return
+  }
+
+  if (!pad) {
+    bounceOffRock(state, events, dt)
+    return
+  }
+
+  if (tilt > MAX_SAFE_TILT) {
+    wreck(state, events, 'tilted')
+    if (state.lastLanding) state.lastLanding.padMultiplier = pad.multiplier
+    return
+  }
+
+  land(state, pad, speed, tilt, events)
+}
+
+function bounceOffRock(state: DescentState, events: DescentEvents, dt: number): void {
+  const ship = state.ship
+  const terrain = state.terrain
+  // Surface normal from the slope across the drone's footprint, pointing into air.
+  const slope = (terrainHeightAt(terrain, ship.x + 0.8) - terrainHeightAt(terrain, ship.x - 0.8)) / 1.6
+  const length = Math.hypot(slope, 1)
+  const nx = slope / length
+  const ny = -1 / length
+
+  const closing = ship.vx * nx + ship.vy * ny
+  if (closing < 0) {
+    ship.vx -= (1 + ROCK_RESTITUTION) * closing * nx
+    ship.vy -= (1 + ROCK_RESTITUTION) * closing * ny
+    const along = ship.vx * -ny + ship.vy * nx
+    ship.vx -= along * (1 - ROCK_GRIP) * -ny
+    ship.vy -= along * (1 - ROCK_GRIP) * nx
+    if (-closing > 0.6) events.bumped = -closing
+  }
+
+  if (Math.hypot(ship.vx, ship.vy) < 0.35) {
+    state.restingFor += dt
+  } else {
+    state.restingFor = 0
+  }
+
+  if (state.fuel <= 0 && state.restingFor >= STRANDED_AFTER) {
+    state.phase = 'stranded'
+    state.endedDry = true
+    ship.vx = 0
+    ship.vy = 0
+    ship.angularVelocity = 0
+    ship.throttle = 0
+    events.stranded = true
+  }
+}
+
+function land(state: DescentState, pad: Pad, speed: number, tilt: number, events: DescentEvents): void {
+  const ship = state.ship
   const softness = clamp(1 - speed / MAX_SAFE_SPEED, 0, 1)
-  const safe = pad !== undefined && speed <= MAX_SAFE_SPEED && tilt <= MAX_SAFE_TILT
-  const perfect = safe && speed <= PERFECT_SPEED && tilt <= PERFECT_TILT
+  const perfect = speed <= PERFECT_SPEED && tilt <= PERFECT_TILT
 
   const result: LandingResult = {
-    padMultiplier: pad?.multiplier ?? 0,
+    padMultiplier: pad.multiplier,
     speed,
     tilt,
     softness,
     perfect,
     points: 0,
     refuel: 0,
+    onFumes: state.fuel <= 0,
   }
 
   ship.vx = 0
   ship.vy = 0
   ship.angularVelocity = 0
+  ship.throttle = 0
 
-  if (safe && pad) {
-    const fuelFraction = state.fuel / FUEL_CAPACITY
-    result.points = Math.round(
-      500 * pad.multiplier * state.runMultiplier * softness * (1 + fuelFraction),
-    )
-    // Fuel comes back in proportion to how well the landing was flown, never
-    // all of it, and less of it the deeper the drone has gone. That decay is
-    // the run's clock: the cave alone cannot end a run, because clearance
-    // bottoms out, but a thinning tank always will.
-    const offered = (REFUEL_BASE + REFUEL_QUALITY * softness + (perfect ? REFUEL_PERFECT : 0))
-      * refuelScale(state.cavern)
-    result.refuel = Math.max(0, Math.min(offered, FUEL_CAPACITY - state.fuel))
-    state.fuel += result.refuel
+  const fuelFraction = state.fuel / FUEL_CAPACITY
+  result.points = Math.round(
+    500 * pad.multiplier * state.runMultiplier * softness * (1 + fuelFraction),
+  )
+  // Fuel comes back in proportion to how well the landing was flown, never
+  // all of it, and less of it the deeper the drone has gone. That decay is
+  // the run's clock: the cave alone cannot end a run, because clearance
+  // bottoms out, but a thinning tank always will. A dead-stick glide onto a
+  // pad is rescued the same way — the only way to survive running dry.
+  const offered = (REFUEL_BASE + REFUEL_QUALITY * softness + (perfect ? REFUEL_PERFECT : 0))
+    * refuelScale(state.cavern) * padRefuel(pad.multiplier)
+  result.refuel = Math.max(0, Math.min(offered, FUEL_CAPACITY - state.fuel))
+  state.fuel += result.refuel
 
-    state.score += result.points
-    state.landings += 1
-    if (perfect) {
-      state.perfectLandings += 1
-      state.runMultiplier += 1
-    }
-    state.phase = 'landed'
-    state.lastLanding = result
-    events.landed = result
-    return
+  state.score += result.points
+  state.landings += 1
+  if (perfect) {
+    state.perfectLandings += 1
+    state.runMultiplier += 1
   }
-
-  state.phase = 'wrecked'
+  state.phase = 'landed'
   state.lastLanding = result
-  events.wrecked = result
+  events.landed = result
 }
 
 /** Fraction of a landing's fuel that reaches the tanks at a given depth. */

@@ -28,6 +28,13 @@ export interface DescentFrame {
   viewRight: number
   viewTop: number
   viewBottom: number
+  /** Multiplier on the drone's lamp; small screens get a stronger one. */
+  lampBoost: number
+  /** Screen pixels at the top and bottom covered by the HUD and the thumbs. */
+  insetTop: number
+  insetBottom: number
+  /** Landscape phone: the thumb controls sit in the side corners, not along the bottom. */
+  sideControls: boolean
 }
 
 export interface WorldCamera {
@@ -51,6 +58,22 @@ export function pushWorld(ctx: CanvasRenderingContext2D, camera: WorldCamera): v
 
 export function popWorld(ctx: CanvasRenderingContext2D): void {
   ctx.restore()
+}
+
+/** Project a world point to screen pixels through the camera, into `out`. */
+export function toScreen(
+  camera: WorldCamera,
+  x: number,
+  y: number,
+  out: { x: number; y: number },
+): { x: number; y: number } {
+  const dx = (x - camera.worldX) * camera.scale
+  const dy = (y - camera.worldY) * camera.scale
+  const cos = Math.cos(camera.angle)
+  const sin = Math.sin(camera.angle)
+  out.x = camera.screenX + dx * cos - dy * sin
+  out.y = camera.screenY + dx * sin + dy * cos
+  return out
 }
 
 /** Run `draw` inside the world transform on all three passes' contexts. */

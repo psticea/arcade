@@ -19,6 +19,7 @@ import {
   type Rgb,
 } from './palette.ts'
 import type { DescentFrame } from './frame.ts'
+import { lampSprite, stampGlow } from './sprites.ts'
 
 /**
  * The drone.
@@ -39,13 +40,25 @@ export function drawLander(frame: DescentFrame, state: DescentState, hardBurn: b
   const wrecked = state.phase === 'wrecked'
 
   drawLamp(frame, state)
+  if (wrecked) {
+    drawDebris(frame)
+    return
+  }
+
+  // Holding station: a slow bob on an idling engine, so it reads as hovering.
+  const bob = state.holding ? Math.sin(view.time * 2.2) * 0.12 : 0
+  // Zoomed out to the whole cave the drone is a few pixels across, so it is
+  // drawn larger, like a map marker, and eases back to true size as the
+  // camera closes in. Purely visual: the collision shape never changes.
+  const size = clamp(10 / frame.scale, 1, 2.4)
 
   ctx.save()
-  ctx.translate(ship.x, ship.y)
+  ctx.translate(ship.x, ship.y + bob)
   ctx.rotate(ship.angle)
+  ctx.scale(size, size)
 
-  if (!wrecked) drawExhaust(frame, state, hardBurn)
-  drawLegs(frame, view.legs, wrecked)
+  drawExhaust(frame, state, hardBurn, state.holding ? 0.32 : ship.throttle, bob, size)
+  drawLegs(frame, view.legs, false)
 
   // --- Pressure hull ----------------------------------------------------------
   ctx.beginPath()
@@ -61,9 +74,9 @@ export function drawLander(frame: DescentFrame, state: DescentState, hardBurn: b
   shell.addColorStop(0, css(HULL))
   shell.addColorStop(0.45, shade(HULL, -0.45))
   shell.addColorStop(1, css(HULL_DARK))
-  ctx.fillStyle = wrecked ? css(HULL_DARK) : shell
+  ctx.fillStyle = shell
   ctx.fill()
-  ctx.strokeStyle = wrecked ? shade(HULL_DARK, 0.2) : css(HULL, 0.85)
+  ctx.strokeStyle = css(HULL, 0.85)
   ctx.lineWidth = 0.07
   ctx.lineJoin = 'round'
   ctx.stroke()
@@ -80,7 +93,7 @@ export function drawLander(frame: DescentFrame, state: DescentState, hardBurn: b
   // Physically on the belly, pointing the way the drone is pointing, which is
   // why rotating to brake also swings the light off the ground you are aiming
   // at. That trade is the whole reason attitude matters.
-  const lampGlow = wrecked ? 0.12 : view.lamp
+  const lampGlow = view.lamp
   ctx.beginPath()
   ctx.ellipse(0, SHIP_RADIUS * 0.66, 0.24, 0.16, 0, 0, Math.PI * 2)
   ctx.fillStyle = css(LAMP, 0.9 * lampGlow)
@@ -89,8 +102,8 @@ export function drawLander(frame: DescentFrame, state: DescentState, hardBurn: b
   // --- Attitude beacon --------------------------------------------------------
   // A single light on the crown that carries the approach colour, so the pilot
   // never has to look away from the drone to know how the landing is going.
-  if (!wrecked) {
-    const quality = approachQuality(state)
+  {
+    const quality = state.holding ? 1 : approachQuality(state)
     const beacon = approachColour(quality)
     ctx.beginPath()
     ctx.arc(0, -SHIP_RADIUS * 1.15, 0.13, 0, Math.PI * 2)
@@ -99,8 +112,9 @@ export function drawLander(frame: DescentFrame, state: DescentState, hardBurn: b
 
     const glow = frame.glow
     glow.save()
-    glow.translate(ship.x, ship.y)
+    glow.translate(ship.x, ship.y + bob)
     glow.rotate(ship.angle)
+    glow.scale(size, size)
     glow.beginPath()
     glow.arc(0, -SHIP_RADIUS * 1.15, 0.34, 0, Math.PI * 2)
     glow.fillStyle = css(beacon, 0.7)
@@ -110,7 +124,19 @@ export function drawLander(frame: DescentFrame, state: DescentState, hardBurn: b
 
   ctx.restore()
 
-  if (!wrecked) drawVelocityVector(frame, state)
+  // Zoomed out, a twenty-pixel drone vanishes into the rock. A thin ring keeps
+  // it findable at a glance without becoming another thing to read.
+  if (frame.scale < 10) {
+    const radius = Math.max(15, 11 * size) / frame.scale
+    const pulse = 0.5 + Math.sin(view.time * 3.2) * 0.2
+    ctx.strokeStyle = css(LAMP, pulse)
+    ctx.lineWidth = 1.5 / frame.scale
+    ctx.beginPath()
+    ctx.arc(ship.x, ship.y + bob, radius, 0, Math.PI * 2)
+    ctx.stroke()
+  }
+
+  if (!state.holding) drawVelocityVector(frame, state)
 }
 
 /**
@@ -157,13 +183,20 @@ function drawLegs(frame: DescentFrame, compression: number, wrecked: boolean): v
 }
 
 /** Flame length is the fuel gauge; there is no bar for it in the world. */
-function drawExhaust(frame: DescentFrame, state: DescentState, hardBurn: boolean): void {
+function drawExhaust(
+  frame: DescentFrame,
+  state: DescentState,
+  hardBurn: boolean,
+  throttle: number,
+  bob: number,
+  size: number,
+): void {
   const { ctx, view } = frame
   const { ship, fuel } = state
-  if (ship.throttle <= 0.02 || fuel <= 0) return
+  if (throttle <= 0.02 || fuel <= 0) return
 
   const fuelFraction = clamp(fuel / FUEL_CAPACITY, 0, 1)
-  const length = (0.9 + ship.throttle * 1.9) * (0.4 + fuelFraction * 0.6) * (hardBurn ? 1.55 : 1)
+  const length = (0.9 + throttle * 1.9) * (0.4 + fuelFraction * 0.6) * (hardBurn ? 1.55 : 1)
   const flicker = 0.86 + Math.sin(view.time * 46) * 0.09 + Math.sin(view.time * 91) * 0.05
   const reach = length * flicker
   const hot: Rgb = hardBurn ? EXHAUST_HARD : EXHAUST
@@ -194,8 +227,9 @@ function drawExhaust(frame: DescentFrame, state: DescentState, hardBurn: boolean
 
   const glow = frame.glow
   glow.save()
-  glow.translate(state.ship.x, state.ship.y)
+  glow.translate(state.ship.x, state.ship.y + bob)
   glow.rotate(state.ship.angle)
+  glow.scale(size, size)
   glow.beginPath()
   glow.moveTo(-0.3, root)
   glow.quadraticCurveTo(-0.12, root + reach * 0.7, 0, root + reach * 1.1)
@@ -208,6 +242,12 @@ function drawExhaust(frame: DescentFrame, state: DescentState, hardBurn: boolean
   glow.fillStyle = bloom
   glow.fill()
   glow.restore()
+
+  // The flame lights the rock it is pointed at: a hard burn near the floor
+  // floods the chasm orange, which is most of what makes it feel powerful.
+  const tipX = ship.x - Math.sin(ship.angle) * (root + reach * 0.8)
+  const tipY = ship.y + bob + Math.cos(ship.angle) * (root + reach * 0.8)
+  stampGlow(frame.light, hot, tipX, tipY, 3 + reach * 2.2, throttle * (hardBurn ? 0.75 : 0.45) * flicker)
 }
 
 /**
@@ -220,50 +260,55 @@ function drawExhaust(frame: DescentFrame, state: DescentState, hardBurn: boolean
 function drawLamp(frame: DescentFrame, state: DescentState): void {
   const light = frame.light
   const { ship } = state
-  const strength = state.phase === 'wrecked' ? 0.25 : frame.view.lamp
-  const reach = 26
+  const dead = state.phase === 'wrecked' || state.phase === 'stranded'
+  const strength = dead ? frame.view.lamp : frame.view.lamp * frame.lampBoost
+  const sprite = lampSprite(LAMP, 26)
 
   light.save()
   light.translate(ship.x, ship.y)
   light.rotate(ship.angle)
+  light.globalAlpha = clamp(strength, 0, 1)
+  light.drawImage(sprite.canvas, sprite.left, sprite.top, sprite.width, sprite.height)
+  light.restore()
+}
 
-  // The cone is built from overlapping soft discs down its axis rather than a
-  // clipped wedge. A clipped wedge has straight sides, and straight sides read
-  // as a grey polygon lying on the floor instead of as light.
-  const steps = 10
-  for (let i = 1; i <= steps; i++) {
-    const t = i / steps
-    const distance = reach * t
-    const radius = 1.6 + reach * t * 0.36
-    // Near-linear falloff: squaring it collapsed the cone into a blob around
-    // the hull and threw away the whole point of having a directional lamp.
-    const fade = (1 - t * 0.86) * 0.3 * strength
-    if (fade <= 0.004) continue
-    const disc = light.createRadialGradient(0, distance, 0, 0, distance, radius)
-    disc.addColorStop(0, css(LAMP, fade))
-    disc.addColorStop(0.5, css(LAMP, fade * 0.55))
-    disc.addColorStop(1, css(LAMP, 0))
-    light.fillStyle = disc
-    light.fillRect(-radius, distance - radius, radius * 2, radius * 2)
+/** Torn hull plates, cooling from orange as they tumble. */
+function drawDebris(frame: DescentFrame): void {
+  const { ctx, view } = frame
+  for (const piece of view.debris) {
+    if (piece.size <= 0) continue
+    const s = piece.size
+    ctx.save()
+    ctx.translate(piece.x, piece.y)
+    ctx.rotate(piece.angle)
+    ctx.beginPath()
+    if (piece.shape === 0) {
+      ctx.moveTo(-s, -s * 0.5); ctx.lineTo(s, -s * 0.3); ctx.lineTo(s * 0.2, s * 0.7)
+    } else if (piece.shape === 1) {
+      ctx.rect(-s, -s * 0.25, s * 2, s * 0.5)
+    } else {
+      ctx.moveTo(-s * 0.6, -s); ctx.lineTo(s * 0.8, -s * 0.2); ctx.lineTo(s * 0.3, s); ctx.lineTo(-s, s * 0.4)
+    }
+    ctx.closePath()
+    ctx.fillStyle = shade(HULL, -0.35)
+    ctx.fill()
+    ctx.strokeStyle = piece.heat > 0.05 ? css(EXHAUST_HARD, 0.4 + piece.heat * 0.6) : css(HULL_DARK)
+    ctx.lineWidth = 0.06
+    ctx.stroke()
+    ctx.restore()
+
+    if (piece.heat > 0.05) {
+      stampGlow(frame.glow, EXHAUST_HARD, piece.x, piece.y, s * 2.4, piece.heat * 0.8)
+      stampGlow(frame.light, EXHAUST, piece.x, piece.y, s * 7, piece.heat * 0.5)
+    }
   }
 
-  // A hot core right under the lamp, so the rock immediately below the drone is
-  // fully exposed on the final few metres of an approach.
-  const core = light.createRadialGradient(0, 2, 0, 0, 2, 8)
-  core.addColorStop(0, css(LAMP, 0.85 * strength))
-  core.addColorStop(0.4, css(LAMP, 0.3 * strength))
-  core.addColorStop(1, css(LAMP, 0))
-  light.fillStyle = core
-  light.fillRect(-8, 2 - 8, 16, 16)
-
-  // And a small omnidirectional pool so the hull is never a silhouette in its
-  // own shadow. Deliberately tight — widen it and the lamp stops mattering.
-  const pool = light.createRadialGradient(0, 0, 0, 0, 0, 4)
-  pool.addColorStop(0, css(LAMP, 0.4 * strength))
-  pool.addColorStop(1, css(LAMP, 0))
-  light.fillStyle = pool
-  light.fillRect(-4, -4, 8, 8)
-  light.restore()
+  // The wreck site keeps burning for a moment, lighting the rock around it.
+  if (view.wreckedFor < 2.5) {
+    const flicker = 0.75 + Math.sin(view.time * 31) * 0.15 + Math.sin(view.time * 13) * 0.1
+    const heat = Math.max(0, 1 - view.wreckedFor / 2.5) * flicker
+    stampGlow(frame.light, EXHAUST_HARD, frame.lightX, frame.lightY, 9, heat * 0.9)
+  }
 }
 
 /**

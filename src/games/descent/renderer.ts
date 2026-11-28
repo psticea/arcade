@@ -2,17 +2,17 @@ import { renderParticles, type Juice } from '../../lib/juice.ts'
 import { createBloom, type Bloom } from '../../lib/bloom.ts'
 import { createLightMap, type LightMap } from '../../lib/lighting.ts'
 import { css } from '../../lib/colour.ts'
-import { normaliseAngle, type DescentState } from './simulation.ts'
+import { FUEL_CAPACITY, normaliseAngle, type DescentState } from './simulation.ts'
 import { createCavernPalette, sampleCavernPalette } from './art/palette.ts'
 import { createCavernArt, drawAirborneDust, drawCavern, drawParallax, type CavernArt } from './art/cavern.ts'
 import { drawPads } from './art/pads.ts'
 import { drawLander } from './art/lander.ts'
 import {
+  drawCallouts,
   drawDust,
-  drawGravityArc,
   drawHaze,
   drawImpact,
-  drawPadMarkers,
+  drawPadLabels,
   drawVignette,
 } from './art/atmosphere.ts'
 import { inWorld, type DescentFrame, type WorldCamera } from './art/frame.ts'
@@ -33,11 +33,22 @@ export { createView, updateView, updateCamera, type Camera, type DescentView } f
  * 3. **Bloom** — emissive elements blurred and added back on top.
  *
  * All three share one world transform so a light never drifts off the thing
- * casting it.
+ * casting it. Screen-space text — pad worth, the landing result — goes on last
+ * so it stays upright and crisp.
  */
 
-/** The drone sits above centre so there is more cave below it than above. */
-const ANCHOR_Y = 0.42
+export interface RenderOptions {
+  hardBurn: boolean
+  /** Touch layout: prompts name the on-screen button instead of a key. */
+  touch: boolean
+  /** Pixels covered by the HUD at the top and the thumb controls at the bottom. */
+  insetTop: number
+  insetBottom: number
+  /** Lamp strength multiplier; phones get a brighter lamp than monitors. */
+  lampBoost: number
+  /** Landscape phone: thumb controls in the side corners rather than along the bottom. */
+  sideControls: boolean
+}
 
 interface Resources {
   bloom: Bloom
@@ -87,6 +98,26 @@ const frame: DescentFrame = {
   viewRight: 0,
   viewTop: 0,
   viewBottom: 0,
+  lampBoost: 1,
+  insetTop: 0,
+  insetBottom: 0,
+  sideControls: false,
+}
+
+/**
+ * Screen pixels per world unit for a shot.
+ *
+ * Whichever of the two fits is tighter wins. Scaling by height alone — as this
+ * used to — crops an 80-unit cave to a 36-unit slit on a portrait phone, which
+ * is exactly where the pads stop being visible and the choice stops existing.
+ */
+export function shotScale(
+  fitW: number,
+  fitH: number,
+  width: number,
+  usableHeight: number,
+): number {
+  return Math.min(width / fitW, usableHeight / fitH)
 }
 
 export function render(
@@ -96,7 +127,7 @@ export function render(
   juice: Juice,
   width: number,
   height: number,
-  hardBurn: boolean,
+  options: RenderOptions,
 ): void {
   const { bloom, light, cavern } = getResources(width, height)
   const shot = view.camera
@@ -105,9 +136,10 @@ export function render(
   bloom.begin()
   light.begin(css(palette.ambient))
 
-  const scale = height / shot.view
+  const usableHeight = Math.max(120, height - options.insetTop - options.insetBottom)
+  const scale = shotScale(shot.fitW, shot.fitH, width, usableHeight)
   camera.screenX = width / 2 + juice.shakeX
-  camera.screenY = height * ANCHOR_Y + juice.shakeY
+  camera.screenY = options.insetTop + usableHeight * shot.anchor + juice.shakeY
   camera.angle = shot.angle
   camera.scale = scale
   camera.worldX = shot.x
@@ -122,18 +154,33 @@ export function render(
   frame.view = view
   frame.lightX = state.ship.x
   frame.lightY = state.ship.y
+  frame.lampBoost = options.lampBoost
+  frame.insetTop = options.insetTop
+  frame.insetBottom = options.insetBottom
+  frame.sideControls = options.sideControls
 
-  // A rolled camera means the visible world rectangle is the *bounding box* of
-  // a rotated viewport, not the viewport. Getting this wrong pops terrain in
-  // and out at the corners whenever the drone banks.
-  const cos = Math.abs(Math.cos(shot.angle))
-  const sin = Math.abs(Math.sin(shot.angle))
-  const halfW = (width * cos + height * sin) / (2 * scale)
-  const halfH = (height * cos + width * sin) / (2 * scale)
-  frame.viewLeft = shot.x - halfW
-  frame.viewRight = shot.x + halfW
-  frame.viewTop = shot.y - halfH
-  frame.viewBottom = shot.y + halfH
+  // A banked camera means the visible world rectangle is the bounding box of
+  // the rotated screen, measured from wherever the look point is anchored.
+  const cos = Math.cos(shot.angle)
+  const sin = Math.sin(shot.angle)
+  let left = Infinity
+  let right = -Infinity
+  let top = Infinity
+  let bottom = -Infinity
+  for (const [sx, sy] of [[0, 0], [width, 0], [0, height], [width, height]] as const) {
+    const dx = (sx - camera.screenX) / scale
+    const dy = (sy - camera.screenY) / scale
+    const wx = shot.x + dx * cos + dy * sin
+    const wy = shot.y - dx * sin + dy * cos
+    left = Math.min(left, wx)
+    right = Math.max(right, wx)
+    top = Math.min(top, wy)
+    bottom = Math.max(bottom, wy)
+  }
+  frame.viewLeft = left
+  frame.viewRight = right
+  frame.viewTop = top
+  frame.viewBottom = bottom
 
   ctx.fillStyle = css(palette.rockDark)
   ctx.fillRect(0, 0, width, height)
@@ -144,7 +191,7 @@ export function render(
     drawAirborneDust(frame)
     drawPads(frame, state)
     drawDust(frame)
-    drawLander(frame, state, hardBurn)
+    drawLander(frame, state, options.hardBurn)
     renderParticles(ctx, juice.particles)
   })
 
@@ -152,11 +199,12 @@ export function render(
   // Haze goes on *after* the light pass: it is scattering between the camera
   // and the rock, so multiplying it by the lamp would darken the very thing
   // that is meant to lift the far distance out of black.
-  drawHaze(frame)  bloom.composite(ctx, width, height, 1)
+  drawHaze(frame)
+  bloom.composite(ctx, width, height, 1)
 
-  drawVignette(frame)
-  drawPadMarkers(frame, state, shot)
-  drawGravityArc(frame, shot)
+  drawVignette(frame, state.phase === 'flying' && !state.holding ? state.fuel : FUEL_CAPACITY)
+  drawPadLabels(frame, state, camera)
+  drawCallouts(frame, state, camera, options.touch)
   drawImpact(frame, state)
 }
 

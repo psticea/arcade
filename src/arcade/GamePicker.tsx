@@ -132,7 +132,10 @@ export function GamePicker({ onSelect }: Props) {
         </button>
 
         <dl className="picker-controls">
-          <div><dt>{touch ? 'PAD' : 'ARROWS'}</dt><dd>{game.arrows}</dd></div>
+          <div>
+            <dt>{touch ? (game.touchLayout === 'swipe' ? 'SWIPE' : 'PAD') : 'ARROWS'}</dt>
+            <dd>{game.arrows}</dd>
+          </div>
           <div><dt>{touch ? game.actionLabel : 'SPACE'}</dt><dd>{game.space}</dd></div>
         </dl>
 

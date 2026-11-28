@@ -6,15 +6,22 @@ import {
   GRAVITY,
   GROUND_EFFECT_HEIGHT,
   LEG_SPREAD,
+  LEVEL_RATE,
   MAX_SAFE_SPEED,
+  MAX_CLIMB,
   MAX_SAFE_TILT,
+  MAX_TILT,
   MIN_CLEARANCE,
+  PAD_LIP,
   PERFECT_SPEED,
   PERFECT_TILT,
   REFUEL_BASE,
   REFUEL_PERFECT,
   REFUEL_QUALITY,
+  ROTATE_RATE,
   SHIP_RADIUS,
+  SPAWN_DEPTH,
+  STRANDED_AFTER,
   TERRAIN_STEP,
   WORLD_WIDTH,
   approachQuality,
@@ -25,6 +32,8 @@ import {
   nextCavern,
   normaliseAngle,
   padAt,
+  padRefuel,
+  padUnderLegs,
   refuelScale,
   step,
   terrainCeilingAt,
@@ -36,6 +45,12 @@ import {
 const DT = 1 / 120
 const IDLE: DescentInput = {
   rotateLeft: false, rotateRight: false, thrust: false, survey: false, hardBurn: false,
+}
+
+/** Skip the hold at the top of the cavern, as if the pilot had taken control. */
+function released(state: DescentState): DescentState {
+  state.holding = false
+  return state
 }
 
 function run(state: DescentState, seconds: number, input: DescentInput = IDLE, seed = 1) {
@@ -115,7 +130,7 @@ describe('DESCENT terrain', () => {
 
 describe('DESCENT flight model', () => {
   it('falls under gravity with no thrust', () => {
-    const state = createState(createRng(5), 5)
+    const state = released(createState(createRng(5), 5))
     const before = state.ship.vy
     run(state, 0.5)
     expect(state.ship.vy).toBeGreaterThan(before)
@@ -123,7 +138,7 @@ describe('DESCENT flight model', () => {
   })
 
   it('thrust opposes gravity and burns fuel', () => {
-    const state = createState(createRng(5), 5)
+    const state = released(createState(createRng(5), 5))
     state.ship.angle = 0
     state.ship.vy = 0
     run(state, 0.6, { ...IDLE, thrust: true })
@@ -133,38 +148,114 @@ describe('DESCENT flight model', () => {
   })
 
   it('hard burn costs materially more fuel than normal thrust', () => {
-    const normal = createState(createRng(5), 5)
+    const normal = released(createState(createRng(5), 5))
     run(normal, 1, { ...IDLE, thrust: true })
-    const hard = createState(createRng(5), 5)
+    const hard = released(createState(createRng(5), 5))
     run(hard, 1, { ...IDLE, hardBurn: true })
     expect(FUEL_CAPACITY - hard.fuel).toBeGreaterThan((FUEL_CAPACITY - normal.fuel) * 2)
   })
 
-  it('rotation does not damp — a spin persists after release', () => {
-    const state = createState(createRng(6), 6)
+  it('steering is rate-controlled: the turn stops when the key is let go', () => {
+    const state = released(createState(createRng(6), 6))
     run(state, 0.3, { ...IDLE, rotateLeft: true })
-    const spin = state.ship.angularVelocity
-    expect(spin).toBeLessThan(0)
-    run(state, 0.3)
-    expect(state.ship.angularVelocity).toBeCloseTo(spin, 6)
+    expect(state.ship.angularVelocity).toBeLessThan(-ROTATE_RATE * 0.9)
+    const leaned = state.ship.angle
+    run(state, 0.4)
+    // No lingering spin: the gyro is already easing the hull back, not past.
+    expect(Math.abs(state.ship.angularVelocity)).toBeLessThanOrEqual(LEVEL_RATE + 1e-9)
+    expect(Math.abs(state.ship.angle)).toBeLessThan(Math.abs(leaned))
   })
 
-  it('counter-rotation cancels a spin', () => {
+  it('the gyro levels a released hull without overshooting', () => {
+    const state = released(createState(createRng(6), 6))
+    state.ship.angle = 0.8
+    run(state, 2.5)
+    expect(Math.abs(state.ship.angle)).toBeLessThan(0.01)
+    expect(state.ship.angle).toBeGreaterThanOrEqual(-1e-6)
+  })
+
+  it('a held steer key cannot roll the drone past its tilt limit', () => {
+    const state = released(createState(createRng(6), 6))
+    run(state, 3, { ...IDLE, rotateRight: true })
+    expect(state.ship.angle).toBeCloseTo(MAX_TILT, 6)
+  })
+
+  it('a pilot who holds THRUST and never lets go scrapes the roof, never dies on it', () => {
+    // The first thing a new player does is press the big button and keep it
+    // pressed. The climb governor keeps that below the roof's breaking speed.
+    for (let seed = 0; seed < 12; seed++) {
+      const rng = createRng(seed)
+      const state = createState(rng, seed)
+      for (let cavern = 0; cavern < 6; cavern++) {
+        if (cavern > 0) nextCavern(state, rng)
+        step(state, IDLE, DT, rng)
+        let scraped = false
+        for (let i = 0; i < Math.round(8 / DT); i++) {
+          scraped = step(state, { ...IDLE, thrust: true }, DT, rng).scraped === true || scraped
+          expect(state.ship.vy).toBeGreaterThanOrEqual(-MAX_CLIMB - 1e-9)
+        }
+        expect(state.holding).toBe(false)
+        expect(scraped).toBe(true)
+        expect(state.phase).toBe('flying')
+        state.fuel = FUEL_CAPACITY
+      }
+    }
+  })
+
+  it('a hard burn can still drive the drone into the roof hard enough to break it', () => {
+    const rng = createRng(4)
+    const state = released(createState(rng, 4))
+    run(state, 4, { ...IDLE, hardBurn: true })
+    expect(state.phase).toBe('wrecked')
+    expect(state.crash).toBe('roof')
+  })
+
+  it('a finger still down from the last cavern does not release the next hold', () => {
+    const rng = createRng(5)
+    const state = createState(rng, 5)
+    run(state, 1, { ...IDLE, thrust: true, rotateLeft: true })
+    expect(state.holding).toBe(true)
+    step(state, IDLE, DT, rng)
+    expect(step(state, { ...IDLE, thrust: true }, DT, rng).released).toBe(true)
+
+    nextCavern(state, rng)
+    run(state, 1, { ...IDLE, thrust: true })
+    expect(state.holding).toBe(true)
+  })
+
+  it('SURVEY stops the clock in flight', () => {
+    const state = released(createState(createRng(6), 6))
+    run(state, 0.5)
+    const before = JSON.stringify(state.ship)
+    const fuel = state.fuel
+    run(state, 2, { ...IDLE, survey: true, thrust: true })
+    expect(JSON.stringify(state.ship)).toBe(before)
+    expect(state.fuel).toBe(fuel)
+    expect(state.surveying).toBe(true)
+  })
+
+  it('holds station until the pilot first touches a control', () => {
     const state = createState(createRng(6), 6)
-    run(state, 0.3, { ...IDLE, rotateLeft: true })
-    run(state, 0.3, { ...IDLE, rotateRight: true })
-    expect(Math.abs(state.ship.angularVelocity)).toBeLessThan(0.05)
+    const start = { ...state.ship }
+    run(state, 3, { ...IDLE, survey: true })
+    expect(state.holding).toBe(true)
+    expect(state.ship.y).toBe(start.y)
+    expect(state.fuel).toBe(FUEL_CAPACITY)
+
+    const events = step(state, { ...IDLE, thrust: true }, DT, createRng(1))
+    expect(events.released).toBe(true)
+    expect(state.holding).toBe(false)
   })
 
   it('throttle ramps rather than snapping to full', () => {
-    const state = createState(createRng(7), 7)
+    const state = released(createState(createRng(7), 7))
     step(state, { ...IDLE, thrust: true }, DT, createRng(1))
     expect(state.ship.throttle).toBeGreaterThan(0)
     expect(state.ship.throttle).toBeLessThan(0.2)
   })
 
   it('cannot thrust once the tanks are dry', () => {
-    const state = createState(createRng(8), 8)
+    const state = released(createState(createRng(8), 8))
     state.fuel = 0
     const before = state.ship.vy
     run(state, 0.4, { ...IDLE, thrust: true })
@@ -173,7 +264,7 @@ describe('DESCENT flight model', () => {
   })
 
   it('bounces off the cavern walls instead of ending the run', () => {
-    const state = createState(createRng(9), 9)
+    const state = released(createState(createRng(9), 9))
     state.ship.x = SHIP_RADIUS + 0.05
     state.ship.vx = -8
     run(state, 0.1)
@@ -184,7 +275,7 @@ describe('DESCENT flight model', () => {
 
   it('is deterministic for identical seeds and inputs', () => {
     const play = () => {
-      const state = createState(createRng(1234), 1234)
+      const state = released(createState(createRng(1234), 1234))
       run(state, 2, { ...IDLE, thrust: true, rotateLeft: true }, 1234)
       return JSON.stringify(state)
     }
@@ -212,93 +303,154 @@ function dropOnto(
 
 describe('DESCENT landing', () => {
   it('a gentle upright touchdown on a pad succeeds', () => {
-    const state = dropOnto(createState(createRng(11), 11), 1, 0.5, 0)
+    const state = dropOnto(released(createState(createRng(11), 11)), 1, 0.5, 0)
     expect(state.phase).toBe('landed')
     expect(state.landings).toBe(1)
     expect(state.score).toBeGreaterThan(0)
   })
 
   it('too fast wrecks the drone', () => {
-    const state = dropOnto(createState(createRng(11), 11), 1, MAX_SAFE_SPEED + 2, 0)
+    const state = dropOnto(released(createState(createRng(11), 11)), 1, MAX_SAFE_SPEED + 2, 0)
     expect(state.phase).toBe('wrecked')
     expect(state.score).toBe(0)
   })
 
   it('too tilted wrecks the drone', () => {
-    const state = dropOnto(createState(createRng(11), 11), 1, 0.5, MAX_SAFE_TILT + 0.2)
+    const state = dropOnto(released(createState(createRng(11), 11)), 1, 0.5, MAX_SAFE_TILT + 0.2)
     expect(state.phase).toBe('wrecked')
   })
 
-  it('landing off-pad wrecks the drone', () => {
-    const state = createState(createRng(12), 12)
-    // Find an x that is not on any pad.
+  it('a slow touch on bare rock bumps instead of ending the run', () => {
+    const state = released(createState(createRng(12), 12))
+    // Find an x that is not on any pad, on fairly flat rock.
     let x = 2
     while (padAt(state.terrain, x) && x < WORLD_WIDTH - 2) x += 1
     state.ship.x = x
     state.ship.y = terrainHeightAt(state.terrain, x) - SHIP_RADIUS + 0.05
-    state.ship.vy = 0.4
+    state.ship.vy = 1.5
     state.ship.angle = 0
+    const events = step(state, IDLE, DT, createRng(1))
+    expect(state.phase).toBe('flying')
+    expect(events.bumped ?? 0).toBeGreaterThan(0)
+    expect(state.ship.vy).toBeLessThan(0)
+    expect(state.score).toBe(0)
+  })
+
+  it('a fast hit on bare rock wrecks the drone', () => {
+    const state = released(createState(createRng(12), 12))
+    let x = 2
+    while (padAt(state.terrain, x) && x < WORLD_WIDTH - 2) x += 1
+    state.ship.x = x
+    state.ship.y = terrainHeightAt(state.terrain, x) - SHIP_RADIUS + 0.05
+    state.ship.vy = MAX_SAFE_SPEED + 1
     step(state, IDLE, DT, createRng(1))
     expect(state.phase).toBe('wrecked')
+    expect(state.crash).toBe('impact')
+  })
+
+  it('a foot hanging over the deck edge is not a landing', () => {
+    const state = released(createState(createRng(14), 14))
+    const pad = state.terrain.pads.find((p) => p.multiplier === 8)!
+    state.ship.x = pad.left + 0.1
+    state.ship.y = groundUnderLegs(state) - SHIP_RADIUS + 0.05
+    state.ship.vy = 0.5
+    state.ship.angle = 0
+    step(state, IDLE, DT, createRng(1))
+    expect(padAt(state.terrain, state.ship.x)).toBe(pad)
+    expect(padUnderLegs(state)).toBeUndefined()
+    expect(state.phase).not.toBe('landed')
+  })
+
+  it('never lands with a foot propped on the spire beside the x8', () => {
+    // Sweep the whole lip zone on both sides of the x8 across many caverns: any
+    // landing must leave the belly sitting on the deck, not hanging above it.
+    for (let seed = 0; seed < 60; seed++) {
+      for (const cavern of [0, 3]) {
+        const base = released(createState(createRng(seed), seed))
+        base.terrain = createTerrain(createRng(seed * 7 + cavern), cavern)
+        const pad = base.terrain.pads.find((p) => p.multiplier === 8)!
+        const span = LEG_SPREAD
+        for (const x of [pad.left + span - PAD_LIP, pad.right - span + PAD_LIP]) {
+          const state = released(createState(createRng(seed), seed))
+          state.terrain = base.terrain
+          state.ship.x = x
+          state.ship.angle = 0
+          state.ship.y = groundUnderLegs(state) - SHIP_RADIUS + 0.02
+          state.ship.vy = 0.4
+          step(state, IDLE, DT, createRng(1))
+          if (state.phase === 'landed') {
+            expect(state.ship.y + SHIP_RADIUS).toBeCloseTo(pad.y, 3)
+          }
+        }
+      }
+    }
+  })
+
+  it('reports why a run ended', () => {
+    const tilted = dropOnto(released(createState(createRng(11), 11)), 1, 0.5, MAX_SAFE_TILT + 0.2)
+    expect(tilted.crash).toBe('tilted')
+    const fast = dropOnto(released(createState(createRng(11), 11)), 1, MAX_SAFE_SPEED + 2, 0)
+    expect(fast.crash).toBe('impact')
   })
 
   it('a perfect landing banks a permanent run multiplier', () => {
-    const state = dropOnto(createState(createRng(13), 13), 1, PERFECT_SPEED * 0.5, PERFECT_TILT * 0.5)
+    const state = dropOnto(released(createState(createRng(13), 13)), 1, PERFECT_SPEED * 0.5, PERFECT_TILT * 0.5)
     expect(state.lastLanding?.perfect).toBe(true)
     expect(state.perfectLandings).toBe(1)
     expect(state.runMultiplier).toBe(2)
   })
 
   it('a merely safe landing does not raise the run multiplier', () => {
-    const state = dropOnto(createState(createRng(13), 13), 1, MAX_SAFE_SPEED * 0.8, 0)
+    const state = dropOnto(released(createState(createRng(13), 13)), 1, MAX_SAFE_SPEED * 0.8, 0)
     expect(state.phase).toBe('landed')
     expect(state.lastLanding?.perfect).toBe(false)
     expect(state.runMultiplier).toBe(1)
   })
 
   it('richer pads pay more for the same landing', () => {
-    const cheap = dropOnto(createState(createRng(14), 14), 1, 0.4, 0)
-    const rich = dropOnto(createState(createRng(14), 14), 8, 0.4, 0)
+    const cheap = dropOnto(released(createState(createRng(14), 14)), 1, 0.4, 0)
+    const rich = dropOnto(released(createState(createRng(14), 14)), 8, 0.4, 0)
     expect(rich.score).toBeGreaterThan(cheap.score * 4)
   })
 
   it('softer landings pay more than harder ones', () => {
-    const soft = dropOnto(createState(createRng(15), 15), 3, 0.3, 0)
-    const hard = dropOnto(createState(createRng(15), 15), 3, MAX_SAFE_SPEED * 0.9, 0)
+    const soft = dropOnto(released(createState(createRng(15), 15)), 3, 0.3, 0)
+    const hard = dropOnto(released(createState(createRng(15), 15)), 3, MAX_SAFE_SPEED * 0.9, 0)
     expect(soft.score).toBeGreaterThan(hard.score)
   })
 
   it('unspent fuel increases the payout', () => {
-    const full = dropOnto(createState(createRng(16), 16), 3, 0.4, 0)
-    const empty = createState(createRng(16), 16)
+    const full = dropOnto(released(createState(createRng(16), 16)), 3, 0.4, 0)
+    const empty = released(createState(createRng(16), 16))
     empty.fuel = 0
     dropOnto(empty, 3, 0.4, 0)
     expect(full.score).toBeGreaterThan(empty.score)
   })
 
   it('the run multiplier compounds across landings', () => {
-    const state = createState(createRng(17), 17)
+    const state = released(createState(createRng(17), 17))
     state.runMultiplier = 5
     dropOnto(state, 1, 0.4, 0)
     const boosted = state.score
 
-    const plain = createState(createRng(17), 17)
+    const plain = released(createState(createRng(17), 17))
     dropOnto(plain, 1, 0.4, 0)
     expect(boosted).toBeCloseTo(plain.score * 5, -1)
   })
 
   it('advances to a fresh, harder cavern after landing', () => {
-    const state = dropOnto(createState(createRng(18), 18), 1, 0.4, 0)
+    const state = dropOnto(released(createState(createRng(18), 18)), 1, 0.4, 0)
     const first = state.terrain.heights.slice()
     nextCavern(state, createRng(19))
     expect(state.cavern).toBe(1)
     expect(state.phase).toBe('flying')
     expect(state.terrain.heights).not.toEqual(first)
-    expect(state.ship.y).toBeLessThan(10)
+    expect(state.ship.y).toBeCloseTo(terrainCeilingAt(state.terrain, state.ship.x) + SPAWN_DEPTH, 6)
+    expect(state.holding).toBe(true)
   })
 
   it('does not keep simulating once wrecked', () => {
-    const state = dropOnto(createState(createRng(20), 20), 1, MAX_SAFE_SPEED + 4, 0)
+    const state = dropOnto(released(createState(createRng(20), 20)), 1, MAX_SAFE_SPEED + 4, 0)
     const frozen = JSON.stringify(state)
     run(state, 1)
     expect(JSON.stringify(state)).toBe(frozen)
@@ -334,7 +486,7 @@ describe('DESCENT cavern roof', () => {
   it('spawns the drone below the roof rather than inside it', () => {
     for (let seed = 0; seed < 20; seed++) {
       const rng = createRng(seed)
-      const state = createState(rng, seed)
+      const state = released(createState(rng, seed))
       expect(state.ship.y - SHIP_RADIUS).toBeGreaterThan(terrainCeilingAt(state.terrain, state.ship.x))
       for (let i = 0; i < 6; i++) {
         nextCavern(state, rng)
@@ -346,7 +498,7 @@ describe('DESCENT cavern roof', () => {
 
   it('scrapes on a slow roof touch and wrecks on a fast one', () => {
     const rng = createRng(7)
-    const slow = createState(rng, 7)
+    const slow = released(createState(rng, 7))
     slow.ship.y = terrainCeilingAt(slow.terrain, slow.ship.x) + SHIP_RADIUS + 0.3
     slow.ship.vx = 0
     slow.ship.vy = -1.6
@@ -357,7 +509,7 @@ describe('DESCENT cavern roof', () => {
     expect(scraped).toBe(true)
     expect(slow.phase).toBe('flying')
 
-    const fast = createState(createRng(7), 7)
+    const fast = released(createState(createRng(7), 7))
     fast.ship.y = terrainCeilingAt(fast.terrain, fast.ship.x) + SHIP_RADIUS + 0.3
     fast.ship.vx = 0
     fast.ship.vy = -(CEILING_SAFE_SPEED + 2)
@@ -385,7 +537,7 @@ describe('DESCENT cavern roof', () => {
 
 describe('DESCENT landing legs', () => {
   it('touches down on whichever leg reaches rock first', () => {
-    const state = createState(createRng(11), 11)
+    const state = released(createState(createRng(11), 11))
     state.terrain.heights = state.terrain.heights.map(() => 40)
     // Raise the rock under the left leg only.
     const leftIndex = Math.round((20 - LEG_SPREAD) / TERRAIN_STEP)
@@ -396,7 +548,7 @@ describe('DESCENT landing legs', () => {
   })
 
   it('reports altitude from the belly, not the centre', () => {
-    const state = createState(createRng(12), 12)
+    const state = released(createState(createRng(12), 12))
     state.terrain.heights = state.terrain.heights.map(() => 40)
     state.ship.x = 20
     state.ship.y = 30
@@ -422,10 +574,10 @@ describe('DESCENT fuel loop', () => {
   }
 
   it('returns fuel in proportion to how well the landing was flown', () => {
-    const soft = createState(createRng(21), 21)
+    const soft = released(createState(createRng(21), 21))
     soft.fuel = 30
     const softResult = landCleanly(soft, 0.2).landed
-    const hard = createState(createRng(21), 21)
+    const hard = released(createState(createRng(21), 21))
     hard.fuel = 30
     const hardResult = landCleanly(hard, MAX_SAFE_SPEED * 0.7).landed
 
@@ -436,7 +588,7 @@ describe('DESCENT fuel loop', () => {
   })
 
   it('never returns more fuel than the tank holds', () => {
-    const state = createState(createRng(22), 22)
+    const state = released(createState(createRng(22), 22))
     state.fuel = FUEL_CAPACITY - 3
     const result = landCleanly(state, 0.2).landed
     expect(result).toBeDefined()
@@ -445,11 +597,11 @@ describe('DESCENT fuel loop', () => {
   })
 
   it('a wreck returns nothing', () => {
-    const state = createState(createRng(23), 23)
+    const state = released(createState(createRng(23), 23))
     state.fuel = 40
     state.ship.x = 2
     state.ship.y = terrainHeightAt(state.terrain, 2) - SHIP_RADIUS - 0.4
-    state.ship.vy = 1
+    state.ship.vy = MAX_SAFE_SPEED + 2
     const rng = createRng(1)
     let wrecked
     for (let i = 0; i < 400 && state.phase === 'flying'; i++) {
@@ -463,8 +615,19 @@ describe('DESCENT fuel loop', () => {
     // If one great landing paid for the whole flight that reached it, fuel
     // would stop being the thing the run is spending and the loop would have
     // no floor. The drain has to be slowed by good flying, never reversed.
-    const best = REFUEL_BASE + REFUEL_QUALITY + REFUEL_PERFECT
-    expect(best).toBeLessThan(FUEL_CAPACITY * 0.7)
+    const best = (REFUEL_BASE + REFUEL_QUALITY + REFUEL_PERFECT) * padRefuel(1)
+    expect(best).toBeLessThan(FUEL_CAPACITY * 0.9)
+  })
+
+  it('the wide pad refuels more than the x8, which pays more points', () => {
+    const wide = released(createState(createRng(24), 24))
+    wide.fuel = 20
+    const narrow = released(createState(createRng(24), 24))
+    narrow.fuel = 20
+    const onWide = dropOnto(wide, 1, 0.4, 0).lastLanding!
+    const onNarrow = dropOnto(narrow, 8, 0.4, 0).lastLanding!
+    expect(onWide.refuel).toBeGreaterThan(onNarrow.refuel * 1.5)
+    expect(onNarrow.points).toBeGreaterThan(onWide.points * 4)
   })
 
   it('returns less fuel the deeper the run goes', () => {
@@ -476,9 +639,9 @@ describe('DESCENT fuel loop', () => {
     expect(refuelScale(200)).toBeGreaterThan(0)
     expect(refuelScale(200)).toBeLessThan(0.5)
 
-    const shallow = createState(createRng(25), 25)
+    const shallow = released(createState(createRng(25), 25))
     shallow.fuel = 20
-    const deep = createState(createRng(25), 25)
+    const deep = released(createState(createRng(25), 25))
     deep.fuel = 20
     deep.cavern = 12
     expect((landCleanly(shallow, 0.2).landed?.refuel ?? 0))
@@ -486,9 +649,59 @@ describe('DESCENT fuel loop', () => {
   })
 })
 
+describe('DESCENT running dry', () => {
+  it('a dead-stick landing on a pad still refuels and the run goes on', () => {
+    const state = released(createState(createRng(26), 26))
+    state.fuel = 0
+    const pad = state.terrain.pads[0]!
+    state.ship.x = (pad.left + pad.right) / 2
+    state.ship.y = pad.y - SHIP_RADIUS - 0.1
+    state.ship.vy = 0.6
+    const rng = createRng(1)
+    let landed
+    for (let i = 0; i < 200 && state.phase === 'flying'; i++) {
+      landed = step(state, { ...IDLE, thrust: true }, DT, rng).landed ?? landed
+    }
+    expect(landed?.onFumes).toBe(true)
+    expect(state.phase).toBe('landed')
+    expect(state.fuel).toBeGreaterThan(0)
+  })
+
+  it('a dry drone that comes to rest on bare rock is stranded', () => {
+    const state = released(createState(createRng(27), 27))
+    let x = 2
+    while (padAt(state.terrain, x) && x < WORLD_WIDTH - 2) x += 1
+    state.fuel = 0
+    state.ship.x = x
+    state.ship.y = terrainHeightAt(state.terrain, x) - SHIP_RADIUS - 0.2
+    state.ship.vy = 0.5
+    const rng = createRng(1)
+    let stranded = false
+    for (let i = 0; i < Math.round(4 / DT) && state.phase === 'flying'; i++) {
+      stranded = step(state, { ...IDLE, thrust: true }, DT, rng).stranded === true || stranded
+    }
+    expect(stranded).toBe(true)
+    expect(state.phase).toBe('stranded')
+    expect(state.endedDry).toBe(true)
+  })
+
+  it('a drone with fuel can sit on rock and lift off again', () => {
+    const state = released(createState(createRng(27), 27))
+    let x = 2
+    while (padAt(state.terrain, x) && x < WORLD_WIDTH - 2) x += 1
+    state.ship.x = x
+    state.ship.y = terrainHeightAt(state.terrain, x) - SHIP_RADIUS - 0.2
+    run(state, STRANDED_AFTER * 3)
+    expect(state.phase).toBe('flying')
+    const resting = state.ship.y
+    run(state, 1, { ...IDLE, thrust: true })
+    expect(state.ship.y).toBeLessThan(resting - 0.5)
+  })
+})
+
 describe('DESCENT ground effect', () => {
   it('reports how close the exhaust is to the rock', () => {
-    const state = createState(createRng(31), 31)
+    const state = released(createState(createRng(31), 31))
     state.terrain.heights = state.terrain.heights.map(() => 40)
     state.ship.x = 20
 
@@ -502,7 +715,7 @@ describe('DESCENT ground effect', () => {
 
   it('helps near the rock but never rescues a bad approach', () => {
     const lift = (start: number) => {
-      const state = createState(createRng(32), 32)
+      const state = released(createState(createRng(32), 32))
       state.terrain.heights = state.terrain.heights.map(() => 40)
       state.ship.x = 20
       state.ship.y = start
@@ -521,7 +734,7 @@ describe('DESCENT ground effect', () => {
 })
 
 describe('DESCENT feedback', () => {  it('approach quality falls as speed rises', () => {
-    const state = createState(createRng(21), 21)
+    const state = released(createState(createRng(21), 21))
     state.ship.vx = 0
     state.ship.vy = 0
     state.ship.angle = 0
@@ -534,7 +747,7 @@ describe('DESCENT feedback', () => {  it('approach quality falls as speed rises'
   })
 
   it('approach quality falls as tilt rises', () => {
-    const state = createState(createRng(21), 21)
+    const state = released(createState(createRng(21), 21))
     state.ship.vx = 0
     state.ship.vy = 0
     state.ship.angle = 0

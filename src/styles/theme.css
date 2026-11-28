@@ -300,10 +300,13 @@ body,
 }
 
 .hud-value {
-  font-family: var(--font-display);
+  /* Orbitron's slashed zero reads as an icon at HUD size — a score of 0 looked
+     like a "no entry" sign — so numbers use the body face's tabular digits. */
+  font-family: var(--font-body);
   font-size: 20px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
   color: var(--text);
 }
 
@@ -523,12 +526,15 @@ body,
  * canvas rect, so this needs no per-game handling.
  */
 .host[data-pad] .host-canvas {
-  height: calc(100% - 164px);
+  /* Three 56px d-pad rows + two 8px gaps + 14px offset + 4px clearance,
+     plus whatever the home indicator lifts the pad by. */
+  height: calc(100% - 202px - env(safe-area-inset-bottom, 0px));
 }
 
 @media (max-width: 400px) {
   .host[data-pad] .host-canvas {
-    height: calc(100% - 150px);
+    /* Same stack with the 50px rows used on narrow phones. */
+    height: calc(100% - 184px - env(safe-area-inset-bottom, 0px));
   }
 }
 
@@ -927,7 +933,19 @@ body,
 .briefing-actions {
   display: flex;
   gap: 10px;
-  padding-top: 4px;
+  /* Pinned to the bottom so START is always under a thumb, however long the
+     rules run on a short phone screen. */
+  position: sticky;
+  /* Reaches through the scroller's bottom padding so no text peeks out
+     underneath the pinned bar. */
+  bottom: calc(-1 * (env(safe-area-inset-bottom, 0px) + 24px));
+  padding: 20px 0 calc(env(safe-area-inset-bottom, 0px) + 24px);
+  margin-bottom: calc(-1 * (env(safe-area-inset-bottom, 0px) + 24px));
+  background: linear-gradient(to bottom, rgba(3, 4, 10, 0), rgb(3, 4, 10) 20px);
+}
+
+.briefing-actions .overlay-button:not(.is-primary) {
+  background-color: rgb(3, 4, 10);
 }
 
 .briefing-actions .overlay-button {
