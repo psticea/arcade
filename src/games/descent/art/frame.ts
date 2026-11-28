@@ -35,6 +35,10 @@ export interface DescentFrame {
   insetBottom: number
   /** Landscape phone: the thumb controls sit in the side corners, not along the bottom. */
   sideControls: boolean
+  /** Coarse-pointer / high-DPR screen (phone): bake rock sharper and trim light res. */
+  coarse: boolean
+  /** Honour prefers-reduced-motion: no flashing stripes, pulses or screen flashes. */
+  reducedMotion: boolean
 }
 
 export interface WorldCamera {

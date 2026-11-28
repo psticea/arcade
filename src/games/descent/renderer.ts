@@ -43,6 +43,8 @@ export interface RenderOptions {
   lampBoost: number
   /** Landscape phone: thumb controls in the side corners rather than along the bottom. */
   sideControls: boolean
+  /** Honour prefers-reduced-motion. */
+  reducedMotion: boolean
 }
 
 interface Resources {
@@ -100,6 +102,8 @@ const frame: DescentFrame = {
   insetTop: 0,
   insetBottom: 0,
   sideControls: false,
+  coarse: false,
+  reducedMotion: false,
 }
 
 export function shotScale(
@@ -149,6 +153,8 @@ export function render(
   frame.insetTop = options.insetTop
   frame.insetBottom = options.insetBottom
   frame.sideControls = options.sideControls
+  frame.coarse = options.touch
+  frame.reducedMotion = options.reducedMotion
 
   const cos = Math.cos(shot.angle)
   const sin = Math.sin(shot.angle)

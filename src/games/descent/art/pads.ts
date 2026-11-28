@@ -144,12 +144,12 @@ function drawPad(
   // --- Greyscale-safe approach patterns on the deck ---------------------------
   const topY = pad.y - DECK * 0.5
   if (band === 'bad') {
-    // High-contrast diagonal hazard bars + flashing top edge: unmistakable in greyscale!
+    // High-contrast diagonal hazard bars: gentle ~0.7 Hz breath, static under reduced motion.
     ctx.save()
     ctx.beginPath()
     ctx.rect(pad.left, topY, width, DECK)
     ctx.clip()
-    const pulse = Math.sin(view.time * 18) > 0 ? 1 : 0.45
+    const pulse = frame.reducedMotion ? 1 : 0.76 + 0.24 * Math.sin(view.time * 4.5)
     ctx.strokeStyle = css(LAMP, 0.9 * pulse)
     ctx.lineWidth = 0.26
     for (let sx = pad.left - DECK; sx < pad.right + DECK; sx += 0.72) {
@@ -161,7 +161,7 @@ function drawPad(
     ctx.restore()
 
     // Downward warning chevrons hovering above the pad ("TOO FAST / LEVEL OUT").
-    const bounce = Math.sin(view.time * 14) * 0.18
+    const bounce = frame.reducedMotion ? 0 : Math.sin(view.time * 4.5) * 0.14
     ctx.strokeStyle = css(colour, 0.95)
     ctx.lineWidth = 0.16
     ctx.lineCap = 'round'
@@ -243,11 +243,11 @@ function drawPad(
   }
 
   // --- Beacons ----------------------------------------------------------------
-  const urgency = isLanded ? 2.4 : isTarget ? 1 + (1 - quality) * 2.8 : 1
+  const urgency = isLanded ? 1.6 : isTarget ? 1 + (1 - quality) * 1.1 : 0.85
   for (const side of [-1, 1]) {
     const x = side < 0 ? pad.left : pad.right
-    const phase = (view.time * (1.15 * urgency) + (side < 0 ? 0 : 0.5)) % 1
-    const flash = Math.max(0, 1 - phase * 3)
+    const phase = (view.time * (0.9 * urgency) + (side < 0 ? 0 : 0.5)) % 1
+    const flash = frame.reducedMotion ? 0.55 : Math.max(0, 1 - phase * 3)
     const mast = 0.95 + (isTarget || isLanded ? 0.28 : 0)
 
     ctx.strokeStyle = css(HULL_INK, 0.9)

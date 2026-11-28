@@ -27,11 +27,11 @@ const BEDDING = 2.6
 const BEDDING_BANDS = 7
 const PARALLAX_STEP = 1.8
 
-// Padded bounds for the baked cavern rock canvas so portrait overview, tilt,
-// and screen shake never expose an edge.
-const BAKE_PAD_X = 24
-const BAKE_PAD_TOP = 32
-const BAKE_PAD_BOTTOM = 48
+// Tighter bake padding lets us bake at 22 px/world-unit on 3x phones without
+// bloating texture memory; drawCavern seamlessly fills rockDark outside bounds.
+const BAKE_PAD_X = 12
+const BAKE_PAD_TOP = 16
+const BAKE_PAD_BOTTOM = 20
 const BAKE_LEFT = -BAKE_PAD_X
 const BAKE_TOP = -BAKE_PAD_TOP
 const BAKE_W = WORLD_WIDTH + BAKE_PAD_X * 2
@@ -40,6 +40,7 @@ const BAKE_H = WORLD_HEIGHT + BAKE_PAD_TOP + BAKE_PAD_BOTTOM
 export interface CavernArt {
   layers: ParallaxLayer[]
   bakedFor: Terrain | undefined
+  bakedCoarse: boolean
   bakedCanvas: HTMLCanvasElement | undefined
 }
 
@@ -58,6 +59,7 @@ export function createCavernArt(): CavernArt {
       { offset: 61.9, depth: 0.58, amplitude: 1.15, floor: new Map(), roof: new Map() },
     ],
     bakedFor: undefined,
+    bakedCoarse: false,
     bakedCanvas: undefined,
   }
 }
@@ -159,43 +161,53 @@ export function drawParallax(frame: DescentFrame, art: CavernArt, terrain: Terra
     ctx.fill()
   }
 
-  // Sunlit Grotto: warm morning skylight shafts angled through the cavern roof.
-  if (terrain.biome === 'grotto') {
-    drawSunShafts(frame, terrain)
-  }
+  // Atmospheric light shafts for every biome so deep vaults glow warmly instead of reading near-black.
+  drawBiomeShafts(frame, terrain)
 }
 
-function drawSunShafts(frame: DescentFrame, terrain: Terrain): void {
+function drawBiomeShafts(frame: DescentFrame, terrain: Terrain): void {
   const { ctx, light, palette, view } = frame
   const shafts = [
     { x: 18, w: 7, slant: 5 },
     { x: 41, w: 11, slant: 6 },
     { x: 64, w: 6.5, slant: 5 },
   ]
-  ctx.save()
-  ctx.globalCompositeOperation = 'lighter'
+  const isMagma = terrain.biome === 'magma'
+  const sceneAlpha = frame.coarse
+    ? 0
+    : terrain.biome === 'grotto' ? 0.17 : terrain.biome === 'hollow' ? 0.14 : 0.13
+  const lightAlpha = terrain.biome === 'grotto' ? 0.32 : 0.24
+
+  if (sceneAlpha > 0) ctx.save()
+  if (sceneAlpha > 0) ctx.globalCompositeOperation = 'lighter'
   for (let i = 0; i < shafts.length; i++) {
     const s = shafts[i]!
-    const sway = Math.sin(view.time * 0.45 + i * 2.1) * 0.8
+    const sway = frame.reducedMotion ? 0 : Math.sin(view.time * 0.45 + i * 2.1) * 0.7
     const topY = sampleRoof(terrain, s.x) - 0.4
     const botY = WORLD_HEIGHT - 2
 
-    const grad = ctx.createLinearGradient(s.x, topY, s.x + s.slant, botY)
-    grad.addColorStop(0, css(palette.accent, 0.16))
-    grad.addColorStop(0.55, css(palette.accent, 0.06))
-    grad.addColorStop(1, css(palette.accent, 0))
-    ctx.fillStyle = grad
-    ctx.beginPath()
-    ctx.moveTo(s.x - s.w * 0.42 + sway, topY)
-    ctx.lineTo(s.x + s.w * 0.42 + sway, topY)
-    ctx.lineTo(s.x + s.slant + s.w * 0.8 + sway, botY)
-    ctx.lineTo(s.x + s.slant - s.w * 0.8 + sway, botY)
-    ctx.closePath()
-    ctx.fill()
+    if (sceneAlpha > 0) {
+      const grad = isMagma
+        ? ctx.createLinearGradient(s.x + s.slant, botY, s.x, topY)
+        : ctx.createLinearGradient(s.x, topY, s.x + s.slant, botY)
+      grad.addColorStop(0, css(palette.accent, sceneAlpha))
+      grad.addColorStop(0.55, css(palette.accent, sceneAlpha * 0.4))
+      grad.addColorStop(1, css(palette.accent, 0))
+      ctx.fillStyle = grad
+      ctx.beginPath()
+      ctx.moveTo(s.x - s.w * 0.42 + sway, topY)
+      ctx.lineTo(s.x + s.w * 0.42 + sway, topY)
+      ctx.lineTo(s.x + s.slant + s.w * 0.8 + sway, botY)
+      ctx.lineTo(s.x + s.slant - s.w * 0.8 + sway, botY)
+      ctx.closePath()
+      ctx.fill()
+    }
 
-    const lGrad = light.createLinearGradient(s.x, topY, s.x + s.slant, botY)
-    lGrad.addColorStop(0, css(palette.accent, 0.22))
-    lGrad.addColorStop(0.7, css(palette.accent, 0.07))
+    const lGrad = isMagma
+      ? light.createLinearGradient(s.x + s.slant, botY, s.x, topY)
+      : light.createLinearGradient(s.x, topY, s.x + s.slant, botY)
+    lGrad.addColorStop(0, css(palette.accent, lightAlpha))
+    lGrad.addColorStop(0.7, css(palette.accent, lightAlpha * 0.38))
     lGrad.addColorStop(1, css(palette.accent, 0))
     light.fillStyle = lGrad
     light.beginPath()
@@ -206,16 +218,18 @@ function drawSunShafts(frame: DescentFrame, terrain: Terrain): void {
     light.closePath()
     light.fill()
   }
-  ctx.restore()
+  if (sceneAlpha > 0) ctx.restore()
 }
 
 /**
- * Draw the cavern rock (one cached blit) plus dynamic lamp-reactive rim & seams.
+ * Draw the cavern rock (one cached blit) plus crisp vector silhouette on close-ups
+ * and dynamic lamp-reactive rim & seams.
  */
 export function drawCavern(frame: DescentFrame, art: CavernArt, terrain: Terrain): void {
-  if (art.bakedFor !== terrain || !art.bakedCanvas) {
-    art.bakedCanvas = bakeCavern(terrain, frame.palette)
+  if (art.bakedFor !== terrain || art.bakedCoarse !== frame.coarse || !art.bakedCanvas) {
+    art.bakedCanvas = bakeCavern(terrain, frame.palette, frame.coarse)
     art.bakedFor = terrain
+    art.bakedCoarse = frame.coarse
   }
   const { ctx, palette } = frame
   ctx.drawImage(art.bakedCanvas, BAKE_LEFT, BAKE_TOP, BAKE_W, BAKE_H)
@@ -241,19 +255,48 @@ export function drawCavern(frame: DescentFrame, art: CavernArt, terrain: Terrain
     )
   }
 
-  // Live mineral seam glow & lamp-reactive rock bevels (only near the lamp).
+  // On close-up approaches, draw a crisp live vector ink contour so the rock
+  // edge stays razor-sharp at 3x DPR while the painted strata remain a single blit.
+  if (frame.scale > 10) {
+    drawCrispContour(frame, terrain.heights)
+    drawCrispContour(frame, terrain.ceilings)
+  }
+
   drawLiveSeams(frame, terrain, false)
   drawLiveSeams(frame, terrain, true)
   drawArris(frame, terrain.heights, -1)
   drawArris(frame, terrain.ceilings, 1)
 }
 
+function drawCrispContour(frame: DescentFrame, profile: number[]): void {
+  const { ctx, palette } = frame
+  const from = Math.max(0, Math.floor((frame.viewLeft - 2) / TERRAIN_STEP))
+  const to = Math.min(profile.length - 1, Math.ceil((frame.viewRight + 2) / TERRAIN_STEP))
+  ctx.beginPath()
+  for (let i = from; i <= to; i++) {
+    const x = i * TERRAIN_STEP
+    const y = profile[i] ?? 0
+    if (i === from) ctx.moveTo(x, y)
+    else ctx.lineTo(x, y)
+  }
+  ctx.strokeStyle = shade(palette.rockDark, -0.45, 0.82)
+  ctx.lineWidth = Math.max(0.14, 1.8 / frame.scale)
+  ctx.lineJoin = 'round'
+  ctx.stroke()
+}
+
 /**
  * Bake the static rock mass, sedimentary bedding, rock grain, depth shading,
  * crisp ink edges, and biome-specific geological art once per cavern.
  */
-function bakeCavern(terrain: Terrain, palette: DescentFrame['palette']): HTMLCanvasElement {
-  const pxPerUnit = 12
+function bakeCavern(
+  terrain: Terrain,
+  palette: DescentFrame['palette'],
+  _coarse: boolean,
+): HTMLCanvasElement {
+  // 16 px/world-unit (+78% texels vs 12) paired with live vector ink contours on
+  // close-ups keeps 3x phone rock crisp while staying inside the frame budget.
+  const pxPerUnit = 16
   const canvas = document.createElement('canvas')
   canvas.width = Math.ceil(BAKE_W * pxPerUnit)
   canvas.height = Math.ceil(BAKE_H * pxPerUnit)
@@ -694,53 +737,101 @@ export function drawUpdrafts(frame: DescentFrame, terrain: Terrain): void {
     const span = Math.max(4, u.bottomY - u.topY)
     const tint: Rgb = terrain.biome === 'magma' ? EXHAUST : palette.accent
 
-    // Soft glowing vent column in scene + light map.
-    const grad = ctx.createLinearGradient(0, u.bottomY, 0, u.topY)
-    grad.addColorStop(0, css(tint, 0.24))
-    grad.addColorStop(0.65, css(tint, 0.09))
-    grad.addColorStop(1, css(tint, 0))
-    ctx.fillStyle = grad
-    ctx.fillRect(u.x - half, u.topY, u.width, span)
+    const motion = frame.reducedMotion ? 0 : 1
+    // Tapered organic plume silhouette: tight glowing throat at the vent,
+    // billowing gently outward as it rises, feathering out cleanly at the top.
+    const steps = 10
+    const buildPlume = (targetCtx: CanvasRenderingContext2D, widthScale: number, swayAmp: number) => {
+      targetCtx.beginPath()
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps
+        const y = u.bottomY - t * span
+        const profile = (0.34 + 0.72 * Math.pow(t, 0.72)) * half * widthScale
+        const sway = motion * Math.sin(view.time * 2.2 - t * 5.2 + idx * 1.7) * swayAmp * t
+        const x = u.x - profile + sway
+        if (i === 0) targetCtx.moveTo(x, y)
+        else targetCtx.lineTo(x, y)
+      }
+      for (let i = steps; i >= 0; i--) {
+        const t = i / steps
+        const y = u.bottomY - t * span
+        const profile = (0.34 + 0.72 * Math.pow(t, 0.72)) * half * widthScale
+        const sway = motion * Math.sin(view.time * 2.2 - t * 5.2 + idx * 1.7) * swayAmp * t
+        targetCtx.lineTo(u.x + profile + sway, y)
+      }
+      targetCtx.closePath()
+    }
 
-    // Fumarole vent collar on the rock floor.
-    ctx.fillStyle = shade(palette.rockDark, 0.25)
-    ctx.beginPath()
-    ctx.ellipse(u.x, u.bottomY + 0.15, half * 0.72, 0.45, 0, Math.PI, 0)
+    const outerGrad = ctx.createLinearGradient(0, u.bottomY, 0, u.topY)
+    outerGrad.addColorStop(0, css(tint, 0.34))
+    outerGrad.addColorStop(0.35, css(tint, 0.16))
+    outerGrad.addColorStop(0.8, css(tint, 0.05))
+    outerGrad.addColorStop(1, css(tint, 0))
+    ctx.fillStyle = outerGrad
+    buildPlume(ctx, 1.05, 0.45)
     ctx.fill()
-    stampGlow(light, tint, u.x, u.bottomY - 1.5, u.width * 1.4, 0.45)
 
-    // Three animated rising airflow ribbons with upward chevrons.
+    const coreGrad = ctx.createLinearGradient(0, u.bottomY, 0, u.topY + span * 0.2)
+    coreGrad.addColorStop(0, css(LAMP, 0.36))
+    coreGrad.addColorStop(0.45, css(tint, 0.22))
+    coreGrad.addColorStop(1, css(tint, 0))
+    ctx.fillStyle = coreGrad
+    buildPlume(ctx, 0.52, 0.32)
+    ctx.fill()
+
+    glow.fillStyle = coreGrad
+    buildPlume(glow, 0.55, 0.3)
+    glow.fill()
+    stampGlow(light, tint, u.x, u.bottomY - 1.2, u.width * 1.6, 0.52)
+
+    // Sculpted rocky fumarole vent stones framing the mouth.
+    ctx.fillStyle = shade(palette.rockDark, 0.22)
+    ctx.strokeStyle = shade(palette.rockDark, -0.4, 0.9)
+    ctx.lineWidth = 0.1
+    ctx.beginPath()
+    ctx.moveTo(u.x - half * 0.68, u.bottomY + 0.35)
+    ctx.lineTo(u.x - half * 0.44, u.bottomY - 0.48)
+    ctx.lineTo(u.x + half * 0.44, u.bottomY - 0.48)
+    ctx.lineTo(u.x + half * 0.68, u.bottomY + 0.35)
+    ctx.closePath()
+    ctx.fill()
+    ctx.stroke()
+
+    ctx.fillStyle = css(LAMP, 0.72)
+    ctx.beginPath()
+    ctx.ellipse(u.x, u.bottomY - 0.35, half * 0.32, 0.14, 0, 0, Math.PI * 2)
+    ctx.fill()
+
+    // Rising sinuous airflow wisps + upward chevrons (legible in greyscale).
     ctx.save()
     ctx.lineCap = 'round'
     for (let r = -1; r <= 1; r++) {
-      const rx = u.x + r * half * 0.48
-      const phase = ((view.time * 0.55 + idx * 0.37 + (r + 1) * 0.33) % 1)
-      const yBottom = u.bottomY - phase * span
-      const segLen = Math.min(3.4, span * 0.24)
-      const alpha = Math.sin(phase * Math.PI) * 0.55
+      const phase = frame.reducedMotion
+        ? 0.25 + (r + 1) * 0.24
+        : ((view.time * 0.55 + idx * 0.37 + (r + 1) * 0.33) % 1)
+      const spread = 0.35 + 0.65 * Math.pow(phase, 0.7)
+      const rx = u.x + r * half * 0.38 * spread
+      const yBottom = u.bottomY - 0.6 - phase * (span - 1.2)
+      const segLen = Math.min(3.2, span * 0.22)
+      const alpha = Math.sin(phase * Math.PI) * 0.62
       if (alpha <= 0.02) continue
 
+      const sway = motion * Math.sin(phase * 10 + r * 2) * 0.28
       ctx.strokeStyle = css(tint, alpha)
       ctx.lineWidth = 0.11
       ctx.beginPath()
-      ctx.moveTo(rx + Math.sin(phase * 9 + r) * 0.22, yBottom)
-      ctx.lineTo(rx - Math.sin(phase * 9 + r) * 0.22, yBottom - segLen)
+      ctx.moveTo(rx + sway, yBottom)
+      ctx.quadraticCurveTo(rx - sway * 0.8, yBottom - segLen * 0.5, rx + sway * 0.5, yBottom - segLen)
       ctx.stroke()
 
-      // Upward chevron tip makes "lift" legible even in greyscale!
+      const tipX = rx + sway * 0.5
       const tipY = yBottom - segLen
+      ctx.strokeStyle = css(LAMP, alpha * 0.9)
       ctx.beginPath()
-      ctx.moveTo(rx - 0.35, tipY + 0.42)
-      ctx.lineTo(rx, tipY)
-      ctx.lineTo(rx + 0.35, tipY + 0.42)
+      ctx.moveTo(tipX - 0.32, tipY + 0.38)
+      ctx.lineTo(tipX, tipY)
+      ctx.lineTo(tipX + 0.32, tipY + 0.38)
       ctx.stroke()
-
-      glow.strokeStyle = css(tint, alpha * 0.55)
-      glow.lineWidth = 0.2
-      glow.beginPath()
-      ctx.moveTo(rx, yBottom)
-      glow.lineTo(rx, tipY)
-      glow.stroke()
     }
     ctx.restore()
   }

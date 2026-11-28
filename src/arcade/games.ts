@@ -35,8 +35,8 @@ export const GAMES: GameDefinition[] = [
       ends: 'You hit rock or a pad faster than the safe speed, touch down on a pad leaning too far, hard-burn up into the roof, or run dry and come to rest anywhere but a pad.',
       scoring: [
         'A landing pays 500 × pad value × run multiplier × softness × (1 + fuel remaining).',
-        'Pads are worth ×1, ×3 and ×8. The ×8 sits in a chasm between two spires; the ×1 is a fuel depot and gives back about twice the fuel the ×8 does.',
-        'Floating survey cores add 250 × run multiplier and +5 fuel mid-flight; thermal updrafts in deeper caverns give free lift.',
+        'Pads are worth ×1, ×3 and ×8. The ×1 is a true fuel depot that refills a low tank in one stop; the ×3 outpost and ×8 chasm return only a trickle, so high scores come from alternating depots and chasms.',
+        'Floating survey cores add 900 × run multiplier and +10 fuel mid-flight; thermal updraft plumes in deeper caverns give free lift.',
         'A perfect landing — almost stopped, almost level — permanently adds 1 to your run multiplier.',
       ],
       controls: [

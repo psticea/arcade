@@ -52,21 +52,21 @@ export const LEVEL_RATE = 1.2
 export const MAX_TILT = 1.2
 
 export const FUEL_CAPACITY = 100
-export const THRUST_BURN_RATE = 7
-export const HARD_BURN_RATE = 21
+export const THRUST_BURN_RATE = 4.9
+export const HARD_BURN_RATE = 14.7
 
 export const MAX_SAFE_SPEED = 3.4
 export const MAX_SAFE_TILT = 0.36
 export const PERFECT_SPEED = 1.2
-export const PERFECT_TILT = 0.07
+export const PERFECT_TILT = 0.10
 
-/** Forgiving envelope on the opening cavern's wide depot so a first touchdown lands cleanly. */
+/** Progressive safe landing envelope on the x1 depot across the first three caverns. */
 export const INTRO_DEPOT_SAFE_SPEED = 4.8
 export const INTRO_DEPOT_SAFE_TILT = 0.48
 
-export const BEACON_POINTS = 250
-export const BEACON_FUEL = 5
-export const BEACON_RADIUS = 1.35
+export const BEACON_POINTS = 900
+export const BEACON_FUEL = 10
+export const BEACON_RADIUS = 1.4
 
 export type BiomeId = 'grotto' | 'crystal' | 'cistern' | 'hollow' | 'magma'
 
@@ -89,11 +89,26 @@ export function biomeName(biome: BiomeId): string {
 }
 
 export function safeSpeedFor(cavern: number, pad?: Pad): number {
-  return cavern === 0 && pad?.multiplier === 1 ? INTRO_DEPOT_SAFE_SPEED : MAX_SAFE_SPEED
+  if (!pad) return MAX_SAFE_SPEED
+  if (pad.multiplier === 1) {
+    if (cavern === 0) return INTRO_DEPOT_SAFE_SPEED
+    if (cavern === 1) return 4.3
+    if (cavern === 2) return 3.8
+  } else {
+    if (cavern === 1) return 3.8
+    if (cavern === 2) return 3.6
+  }
+  return MAX_SAFE_SPEED
 }
 
 export function safeTiltFor(cavern: number, pad?: Pad): number {
-  return cavern === 0 && pad?.multiplier === 1 ? INTRO_DEPOT_SAFE_TILT : MAX_SAFE_TILT
+  if (!pad) return MAX_SAFE_TILT
+  if (pad.multiplier === 1) {
+    if (cavern === 0) return INTRO_DEPOT_SAFE_TILT
+    if (cavern === 1) return 0.43
+    if (cavern === 2) return 0.39
+  }
+  return MAX_SAFE_TILT
 }
 
 /** How much of the closing speed a slow touch on bare rock gives back. */
@@ -127,7 +142,7 @@ export const GROUND_EFFECT_BOOST = 0.16
 /** Fuel returned by a landing, before the quality and perfection bonuses. */
 export const REFUEL_BASE = 16
 export const REFUEL_QUALITY = 20
-export const REFUEL_PERFECT = 12
+export const REFUEL_PERFECT = 8
 /**
  * How much of a landing's fuel actually makes it into the tanks, per cavern.
  *
@@ -137,17 +152,17 @@ export const REFUEL_PERFECT = 12
  * This is the clock, and it is one the player can hear ticking — the tank comes
  * back less full every time.
  */
-export const REFUEL_DECAY = 0.072
-export const REFUEL_FLOOR = 0.2
+export const REFUEL_DECAY = 0.132
+export const REFUEL_FLOOR = 0.06
 
 /**
- * Fuel recovered also depends on the pad. The wide x1 is a depot; the x8 is a
- * ledge in a chasm with little to give. Without this the x8 was simply better
- * whenever you could hit it, and the only question was nerve. With it, the
- * right pad depends on the tank: flush, go for points; running low, go home.
+ * Fuel recovered depends steeply on the pad. The wide x1 is a true fuel depot
+ * that refills a low tank in one stop; the x3 and x8 return only an emergency
+ * trickle, so chasing high multipliers drains the tank and forces deliberate
+ * alternation with depots.
  */
 export function padRefuel(multiplier: number): number {
-  return multiplier >= 8 ? 0.55 : multiplier >= 3 ? 0.85 : 1.15
+  return multiplier >= 8 ? 0.02 : multiplier >= 3 ? 0.02 : 1.95
 }
 
 /** The cave never pinches tighter than this between roof and floor. */
@@ -234,6 +249,8 @@ export interface DescentState {
   holdArmed: boolean
   /** Set on the frame a landing or wreck resolves, for the shell to react to. */
   lastLanding: LandingResult | undefined
+  /** Highest-scoring landing of the run, shown on the end screen. */
+  bestLanding: { points: number; padMultiplier: number; perfect: boolean } | undefined
   crash: CrashCause | undefined
   /** True when the tanks were already empty at the moment the run ended. */
   endedDry: boolean
@@ -272,23 +289,23 @@ export function createTerrain(rng: Rng, cavern: number): Terrain {
   const ceilings = new Array<number>(count)
   const biome = biomeFor(cavern)
 
-  const roughness = cavern === 0 ? 0.45 : 1 + cavern * 0.2
+  const roughness = cavern === 0 ? 0.45 : cavern === 1 ? 0.78 : 1 + cavern * 0.2
   const floorSeed = rng.range(0, 900)
   const roofSeed = rng.range(0, 900)
-  // Keeping the baseline deep in the 52-unit world opens a taller, grander
-  // cavern cavity so the whole-cave overview never collapses into a thin strip.
-  const baseline = WORLD_HEIGHT * 0.79
+  // Keeping the baseline deep in the 52-unit world opens a tall, dramatic
+  // cavern cavity so the portrait overview feels expansive rather than narrow.
+  const baseline = WORLD_HEIGHT * 0.83
   // The roof keeps descending for the whole plausible length of a run, so the
   // cave is still closing in at the depth where fuel finally runs out.
-  const roofBase = cavern === 0 ? 3.4 : 4.4 + Math.min(cavern * 0.48, 7.6)
+  const roofBase = cavern === 0 ? 2.8 : 3.6 + Math.min(cavern * 0.48, 7.8)
 
   for (let i = 0; i < count; i++) {
     const x = i * TERRAIN_STEP
     const floor = (fbm2(x * 0.045 + floorSeed, floorSeed * 0.31, 3) - 0.5) * 12.5 * roughness
       + (fbm2(x * 0.17 + floorSeed, 40 + floorSeed * 0.11, 2) - 0.5) * 3.8 * roughness
-    heights[i] = clamp(baseline + floor, WORLD_HEIGHT * 0.46, WORLD_HEIGHT - 2)
+    heights[i] = clamp(baseline + floor, WORLD_HEIGHT * 0.46, WORLD_HEIGHT - 1.8)
 
-    const roof = (fbm2(x * 0.05 + roofSeed, roofSeed * 0.27, 3) - 0.5) * (cavern === 0 ? 3.5 : 6)
+    const roof = (fbm2(x * 0.05 + roofSeed, roofSeed * 0.27, 3) - 0.5) * (cavern === 0 ? 3.2 : 5.8)
     ceilings[i] = clamp(roofBase + roof, 1.2, 12.5)
   }
 
@@ -339,7 +356,7 @@ function hangStalactites(ceilings: number[], rng: Rng, cavern: number): void {
  * x3 and x8 still sit on the flanks for anyone who wants to chase points.
  */
 function carvePads(heights: number[], rng: Rng, cavern: number): Pad[] {
-  const wideSpan = cavern === 0 ? 10 : cavern === 1 ? 7.2 : 6
+  const wideSpan = cavern === 0 ? 10 : cavern === 1 ? 9.2 : cavern === 2 ? 7.6 : 6
   const specs: { width: number; multiplier: number }[] = [
     { width: wideSpan * SHIP_RADIUS * 2, multiplier: 1 },
     { width: 3 * SHIP_RADIUS * 2, multiplier: 3 },
@@ -347,22 +364,22 @@ function carvePads(heights: number[], rng: Rng, cavern: number): Pad[] {
   ]
 
   const pads: Pad[] = []
+  // Keep pads within x ∈ [13..67] so lateral crossings to depots or chasms
+  // are genuinely affordable on half a tank and the portrait overview zooms in tighter.
   const slots = [
-    { min: 6, max: WORLD_WIDTH / 3 - 4 },
-    { min: WORLD_WIDTH / 3 + 2, max: (WORLD_WIDTH * 2) / 3 - 2 },
-    { min: (WORLD_WIDTH * 2) / 3 + 4, max: WORLD_WIDTH - 8 },
+    { min: 13, max: 27 },
+    { min: 33, max: 47 },
+    { min: 53, max: 67 },
   ]
-  const order = cavern === 0
-    ? (rng.chance(0.5) ? [1, 0, 2] : [1, 2, 0])
-    : [0, 1, 2]
-  if (cavern > 0) {
-    for (let i = order.length - 1; i > 0; i--) {
-      const j = Math.floor(rng.next() * (i + 1))
-      const swap = order[i] ?? 0
-      order[i] = order[j] ?? 0
-      order[j] = swap
-    }
-  }
+  // Caverns 1-2 keep x1 in the centre to ease beginners into lateral flight.
+  // From Cavern 3 onward, x3 sits in the middle while the x1 fuel depot and
+  // the x8 chasm sit on opposite flanks (randomly left or right each cavern),
+  // turning every drop into a real fuel-vs-points choice.
+  const x8Slot = rng.chance(0.5) ? 0 : 2
+  const otherFlank = x8Slot === 0 ? 2 : 0
+  const order: [number, number, number] = cavern <= 1
+    ? [1, otherFlank, x8Slot]
+    : [otherFlank, 1, x8Slot]
 
   specs.forEach((spec, index) => {
     const slot = slots[order[index] ?? index]
@@ -380,11 +397,11 @@ function carvePads(heights: number[], rng: Rng, cavern: number): Pad[] {
     const endIndex = Math.min(heights.length - 1, Math.ceil(right / TERRAIN_STEP))
 
     // Deeper pads sit lower, so the valuable ones are also further to fall into.
-    // On Cavern 0, the wide x1 depot sits on a raised central shelf so a new
-    // pilot can touch down within seconds while x3 and x8 beckon deeper below.
+    // On Caverns 1-2, the wide x1 depot sits on a gently raised shelf so early
+    // landings ease in smoothly while x3 and x8 beckon deeper below.
     const depthBias = spec.multiplier === 8
       ? 4.2 + cavern * 0.35
-      : spec.multiplier === 3 ? 1.8 : (cavern === 0 ? -12.5 : 0)
+      : spec.multiplier === 3 ? 1.8 : (cavern === 0 ? -12.5 : cavern === 1 ? -5.5 : 0)
     let level = 0
     for (let i = startIndex; i <= endIndex; i++) level += heights[i] ?? 0
     level = clamp(
@@ -395,9 +412,9 @@ function carvePads(heights: number[], rng: Rng, cavern: number): Pad[] {
 
     for (let i = startIndex; i <= endIndex; i++) heights[i] = level
 
-    if (cavern === 0 && spec.multiplier === 1) {
-      // Smoothly ramp the rock shoulders down from the opening terrace so it
-      // looks like a natural limestone plateau rather than a cliff step.
+    if (cavern <= 1 && spec.multiplier === 1) {
+      // Smoothly ramp the rock shoulders down from the opening depot so it
+      // looks like a natural plateau rather than a vertical cliff step.
       for (let i = 1; i <= 7; i++) {
         const t = i / 8
         const smooth = t * t * (3 - 2 * t)
@@ -449,15 +466,24 @@ function buildUpdrafts(
   for (let i = 0; i < sorted.length - 1; i++) {
     const a = sorted[i]!
     const b = sorted[i + 1]!
-    const min = a.right + 4
-    const max = b.left - 4
-    if (max - min >= 5) corridors.push({ min, max })
+    const min = a.right + 3.2
+    const max = b.left - 3.2
+    if (max - min >= 3.2) corridors.push({ min, max })
+  }
+  // Fallback outer corridors when an extra-wide early depot narrows an inner gap.
+  const firstPad = sorted[0]
+  const lastPad = sorted[sorted.length - 1]
+  if (corridors.length < targetCount && firstPad && firstPad.left - 3.2 - 5 >= 3.2) {
+    corridors.push({ min: 5, max: firstPad.left - 3.2 })
+  }
+  if (corridors.length < targetCount && lastPad && WORLD_WIDTH - 5 - (lastPad.right + 3.2) >= 3.2) {
+    corridors.push({ min: lastPad.right + 3.2, max: WORLD_WIDTH - 5 })
   }
   const updrafts: Updraft[] = []
   for (let i = 0; i < corridors.length && updrafts.length < targetCount; i++) {
     const pick = corridors[(i + Math.floor(rng.next() * corridors.length)) % corridors.length]!
-    const x = rng.range(pick.min + 1.5, pick.max - 1.5)
-    if (updrafts.some((u) => Math.abs(u.x - x) < 9)) continue
+    const x = rng.range(pick.min + 0.8, pick.max - 0.8)
+    if (updrafts.some((u) => Math.abs(u.x - x) < 8)) continue
     const idx = clamp(Math.round(x / TERRAIN_STEP), 0, heights.length - 1)
     const bottomY = heights[idx] ?? WORLD_HEIGHT - 4
     const roofY = ceilings[idx] ?? 4
@@ -465,7 +491,7 @@ function buildUpdrafts(
     if (span < MIN_CLEARANCE) continue
     updrafts.push({
       x,
-      width: rng.range(4.4, 5.8),
+      width: rng.range(4.2, 5.4),
       topY: roofY + 2.5,
       bottomY,
       strength: rng.range(2.05, 2.55),
@@ -475,9 +501,9 @@ function buildUpdrafts(
 }
 
 /**
- * Place one floating survey core per cavern in an off-axis open pocket.
- * Snagging it mid-flight awards bonus points and a small fuel boost, turning
- * lateral traversal into a richer route-planning choice.
+ * Place one floating survey core per cavern on a genuinely tempting, slightly
+ * riskier line — offset toward the x3/x8 flanks and tucked lower above rock
+ * ridges so snagging it demands deliberate flying and pays 25-40% of a landing.
  */
 function buildBeacon(
   heights: number[],
@@ -486,22 +512,30 @@ function buildBeacon(
   rng: Rng,
   cavern: number,
 ): SurveyBeacon | undefined {
-  // Aim toward one of the richer pads so grabbing it rewards steering away
-  // from a straight vertical drop.
-  const target = pads.find((p) => p.multiplier === (rng.chance(0.55) ? 3 : 8))
-  const baseX = target ? (target.left + target.right) / 2 : WORLD_WIDTH * 0.25
+  const target = pads.find((p) => p.multiplier === (rng.chance(0.6) ? 8 : 3))
+  const depot = pads.find((p) => p.multiplier === 1)
+  const targetX = target ? (target.left + target.right) / 2 : WORLD_WIDTH * 0.25
+  const depotX = depot ? (depot.left + depot.right) / 2 : WORLD_WIDTH / 2
+  // Place the core along the lateral corridor toward the x8/x3 side so getting
+  // it requires steering away from a straight drop, while keeping clear air
+  // around it so a pilot never gets trapped against a spire wall.
   const x = clamp(
     cavern === 0
-      ? (baseX + WORLD_WIDTH / 2) / 2
-      : baseX + rng.range(-7, 7),
+      ? depotX + (targetX - depotX) * 0.55
+      : targetX + Math.sign(WORLD_WIDTH / 2 - targetX) * rng.range(5, 9),
     9,
     WORLD_WIDTH - 9,
   )
   const idx = clamp(Math.round(x / TERRAIN_STEP), 0, heights.length - 1)
   const roof = ceilings[idx] ?? 5
   const floor = heights[idx] ?? WORLD_HEIGHT - 8
-  if (floor - roof < MIN_CLEARANCE + 2) return undefined
-  const y = roof + (floor - roof) * rng.range(0.38, 0.56)
+  const gap = floor - roof
+  if (gap < MIN_CLEARANCE + 2) return undefined
+  const y = clamp(
+    roof + gap * rng.range(0.42, 0.58),
+    roof + 4.2,
+    floor - 6.5,
+  )
   return { x, y, collected: false }
 }
 
@@ -593,6 +627,7 @@ export function createState(rng: Rng, seed: number): DescentState {
     holding: true,
     holdArmed: false,
     lastLanding: undefined,
+    bestLanding: undefined,
     crash: undefined,
     endedDry: false,
     restingFor: 0,
@@ -602,12 +637,30 @@ export function createState(rng: Rng, seed: number): DescentState {
   }
 }
 
-/** Drop in below the roof, never inside it, holding station until flown. */
+/**
+ * Drop in below the roof, never inside it, holding station until flown.
+ * On caverns 1-3, ease the pilot into lateral navigation by spawning near a
+ * pad (directly over the depot on cavern 1, within ~8 units on cavern 2 and
+ * ~11 units on cavern 3) before opening to full-cave placement from cavern 4.
+ */
 function spawnShip(rng: Rng, terrain: Terrain, cavern: number): Ship {
-  const depot = cavern === 0 ? terrain.pads.find((p) => p.multiplier === 1) : undefined
-  const x = depot
-    ? clamp((depot.left + depot.right) / 2 + rng.range(-1.5, 1.5), 6, WORLD_WIDTH - 6)
-    : clamp(WORLD_WIDTH / 2 + rng.range(-8, 8), 6, WORLD_WIDTH - 6)
+  const depot = terrain.pads.find((p) => p.multiplier === 1)
+  let x: number
+  if (cavern === 0 && depot) {
+    x = clamp((depot.left + depot.right) / 2 + rng.range(-1.5, 1.5), 6, WORLD_WIDTH - 6)
+  } else if (cavern === 1 && depot) {
+    const centre = (depot.left + depot.right) / 2
+    const towardMid = Math.sign(WORLD_WIDTH / 2 - centre) || (rng.chance(0.5) ? 1 : -1)
+    x = clamp(centre + towardMid * rng.range(0.5, 3.2), 6, WORLD_WIDTH - 6)
+  } else if (cavern === 2 && depot) {
+    const centre = (depot.left + depot.right) / 2
+    const towardMid = Math.sign(WORLD_WIDTH / 2 - centre) || (rng.chance(0.5) ? 1 : -1)
+    x = clamp(centre + towardMid * rng.range(9.5, 11.5), 6, WORLD_WIDTH - 6)
+  } else {
+    // Balanced central spawn so both the x1 depot flank and the x8 chasm flank
+    // sit at roughly equal lateral distance (~17-20u) from the drop.
+    x = clamp(WORLD_WIDTH / 2 + rng.range(-6, 6), 8, WORLD_WIDTH - 8)
+  }
   const roof = terrainCeilingAt(terrain, x)
   return {
     x,
@@ -741,14 +794,17 @@ export function step(
     }
   }
 
-  // Gentle air cushion above the opening cavern's wide depot: softens brisk
-  // beginner descents without ever rescuing a dead free-fall with no thrust.
-  if (state.cavern === 0 && ship.vy > 2.2) {
+  // Progressive air cushion above the x1 depot across the opening three
+  // caverns (full on cavern 1, half on cavern 2, quarter on cavern 3, off from
+  // cavern 4) so difficulty ramps cleanly without a cliff at cavern 2.
+  if (state.cavern <= 2 && ship.vy > 2.2) {
     const pad = padAt(state.terrain, ship.x)
     if (pad && pad.multiplier === 1) {
+      const reach = state.cavern === 0 ? 9 : state.cavern === 1 ? 8 : 6.5
+      const strength = state.cavern === 0 ? 0.9 : state.cavern === 1 ? 0.55 : 0.3
       const above = pad.y - (ship.y + SHIP_RADIUS)
-      if (above > 0 && above < 9) {
-        const cushion = (1 - above / 9) * 0.9
+      if (above > 0 && above < reach) {
+        const cushion = (1 - above / reach) * strength
         ship.vy -= (ship.vy - 2.2) * cushion * dt
       }
     }
@@ -945,7 +1001,7 @@ function land(state: DescentState, pad: Pad, speed: number, tilt: number, events
 
   const fuelFraction = state.fuel / FUEL_CAPACITY
   result.points = Math.round(
-    500 * pad.multiplier * state.runMultiplier * softness * (1 + fuelFraction),
+    500 * pad.multiplier * state.runMultiplier * softness * (1 + 1.2 * fuelFraction),
   )
   // Fuel comes back in proportion to how well the landing was flown, never
   // all of it, and less of it the deeper the drone has gone. That decay is
@@ -959,6 +1015,13 @@ function land(state: DescentState, pad: Pad, speed: number, tilt: number, events
 
   state.score += result.points
   state.landings += 1
+  if (!state.bestLanding || result.points > state.bestLanding.points) {
+    state.bestLanding = {
+      points: result.points,
+      padMultiplier: pad.multiplier,
+      perfect,
+    }
+  }
   if (perfect) {
     state.perfectLandings += 1
     state.runMultiplier += 1

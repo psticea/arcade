@@ -839,4 +839,19 @@ describe('DESCENT biomes, updrafts and survey cores', () => {
     const second = step(state, IDLE, DT, rng)
     expect(second.beaconCollected).toBeUndefined()
   })
+
+  it('tracks the best landing across a multi-cavern run', () => {
+    const rng = createRng(9)
+    const state = released(createState(rng, 9))
+    expect(state.bestLanding).toBeUndefined()
+    dropOnto(state, 1, 0.4, 0)
+    const first = state.bestLanding!
+    expect(first.padMultiplier).toBe(1)
+    expect(first.points).toBeGreaterThan(0)
+    nextCavern(state, rng)
+    released(state)
+    dropOnto(state, 8, 0.4, 0)
+    expect(state.bestLanding!.padMultiplier).toBe(8)
+    expect(state.bestLanding!.points).toBeGreaterThan(first.points)
+  })
 })

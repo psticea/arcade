@@ -131,8 +131,8 @@ export function drawLander(frame: DescentFrame, state: DescentState, hardBurn: b
       ctx.lineWidth = 0.05
       ctx.stroke()
     } else {
-      // BAD: pulsing warning triangle + outer halo ring
-      const pulse = 1 + Math.sin(view.time * 20) * 0.16
+      // BAD: gentle pulsing warning triangle (static under reduced motion)
+      const pulse = frame.reducedMotion ? 1.05 : 1 + Math.sin(view.time * 4.5) * 0.1
       ctx.scale(pulse, pulse)
       ctx.beginPath()
       ctx.moveTo(0, -0.24)

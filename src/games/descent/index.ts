@@ -8,6 +8,7 @@ import {
   HITSTOP_LARGE, HITSTOP_HUGE,
 } from '../../lib/juice.ts'
 import { fitCanvas } from '../../lib/neon.ts'
+import { formatScore } from '../../lib/math.ts'
 import { getAudio, type DroneHandle } from '../../lib/audio.ts'
 import {
   FUEL_CAPACITY, altitude, approachQuality, createState, nextCavern, padAt, step,
@@ -159,10 +160,20 @@ const descent: GameModule = {
     window.addEventListener('blur', releaseMouse)
 
     const isPortrait = () => size.width < size.height * 0.85
-
+    const motionQuery = window.matchMedia?.('(prefers-reduced-motion: reduce)')
     const renderOptions: RenderOptions = {
-      hardBurn: false, touch, insetTop: 0, insetBottom: 0, lampBoost: 1, sideControls: false,
+      hardBurn: false,
+      touch,
+      insetTop: 0,
+      insetBottom: 0,
+      lampBoost: 1,
+      sideControls: false,
+      reducedMotion: motionQuery?.matches === true,
     }
+    const onMotionChange = (e: MediaQueryListEvent) => {
+      renderOptions.reducedMotion = e.matches
+    }
+    motionQuery?.addEventListener?.('change', onMotionChange)
     const CONTROLS_FALLBACK = 268
     const controlsInset = (): number => {
       const stack = canvas.parentElement?.querySelector('.touch-power')
@@ -212,13 +223,16 @@ const descent: GameModule = {
       if (finished) return
       finished = true
       silenceEngine()
+      const best = state.bestLanding
+        ? `${formatScore(state.bestLanding.points)} (×${state.bestLanding.padMultiplier})`
+        : '—'
       emitter.emit('gameover', {
         score: state.score,
         summary: summaryFor(state),
         stats: [
           { label: 'LANDINGS', value: String(state.landings) },
           { label: 'PERFECT', value: String(state.perfectLandings) },
-          { label: 'RUN MULT', value: `x${state.runMultiplier}` },
+          { label: 'BEST LANDING', value: best },
           { label: 'DEEPEST', value: `CAVERN ${state.cavern + 1}` },
         ],
       })
@@ -434,6 +448,7 @@ const descent: GameModule = {
         canvas.removeEventListener('contextmenu', onContextMenu)
         window.removeEventListener('blur', releaseMouse)
         window.removeEventListener('resize', onResize)
+        motionQuery?.removeEventListener?.('change', onMotionChange)
         emitter.clear()
       },
       on: emitter.on,

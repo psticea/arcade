@@ -26,65 +26,65 @@ interface BiomeTheme {
 }
 
 const BIOMES: Record<BiomeId, BiomeTheme> = {
-  // Cavern 1: warm sunlit limestone & mossy grotto (inspired by BALLAST daylight + WADDLE warmth)
+  // Cavern 1: warm sunlit limestone & mossy grotto (BALLAST daylight + WADDLE warmth)
   grotto: {
-    rock: [174, 158, 138],
-    rockDark: [42, 36, 44],
-    rim: [242, 224, 186],
-    haze: [64, 82, 92],
-    ambient: [164, 162, 154],
+    rock: [178, 162, 140],
+    rockDark: [44, 38, 46],
+    rim: [246, 228, 190],
+    haze: [70, 88, 98],
+    ambient: [172, 170, 162],
     seam: [108, 214, 166],
-    accent: [255, 224, 150],
-    skyTop: [46, 68, 76],
-    skyBottom: [24, 34, 46],
+    accent: [255, 226, 154],
+    skyTop: [54, 78, 86],
+    skyBottom: [30, 44, 56],
   },
-  // Cavern 2: luminous amethyst & quartz crystal vault
+  // Cavern 2: luminous amethyst & quartz crystal vault (warm violet twilight, never near-black)
   crystal: {
-    rock: [148, 138, 168],
-    rockDark: [34, 28, 48],
-    rim: [218, 206, 244],
-    haze: [58, 48, 86],
-    ambient: [144, 136, 174],
-    seam: [168, 132, 255],
-    accent: [122, 226, 255],
-    skyTop: [36, 30, 62],
-    skyBottom: [20, 18, 38],
+    rock: [172, 158, 200],
+    rockDark: [46, 38, 66],
+    rim: [232, 220, 255],
+    haze: [92, 78, 134],
+    ambient: [182, 174, 210],
+    seam: [184, 148, 255],
+    accent: [138, 232, 255],
+    skyTop: [74, 62, 118],
+    skyBottom: [46, 38, 78],
   },
-  // Cavern 3: flooded mossy cistern & aquamarine pools
+  // Cavern 3: flooded mossy cistern & glowing aquamarine pools
   cistern: {
-    rock: [134, 162, 156],
-    rockDark: [26, 40, 44],
-    rim: [198, 232, 224],
-    haze: [42, 76, 84],
-    ambient: [138, 160, 166],
-    seam: [94, 228, 212],
-    accent: [168, 240, 226],
-    skyTop: [28, 58, 66],
-    skyBottom: [16, 32, 40],
+    rock: [154, 184, 178],
+    rockDark: [32, 50, 56],
+    rim: [212, 242, 234],
+    haze: [64, 108, 118],
+    ambient: [174, 194, 196],
+    seam: [104, 234, 218],
+    accent: [176, 244, 230],
+    skyTop: [48, 92, 104],
+    skyBottom: [30, 60, 72],
   },
-  // Cavern 4: warm ochre sandstone & golden glowing mushroom hollow
+  // Cavern 4: warm lantern-lit ochre sandstone & golden glowing mushroom hollow
   hollow: {
-    rock: [176, 138, 114],
-    rockDark: [44, 28, 30],
-    rim: [244, 204, 164],
-    haze: [72, 50, 56],
-    ambient: [152, 132, 126],
-    seam: [255, 198, 98],
-    accent: [255, 146, 112],
-    skyTop: [52, 34, 42],
-    skyBottom: [28, 18, 26],
+    rock: [198, 158, 128],
+    rockDark: [56, 36, 40],
+    rim: [252, 216, 176],
+    haze: [108, 74, 78],
+    ambient: [188, 164, 152],
+    seam: [255, 206, 108],
+    accent: [255, 162, 122],
+    skyTop: [88, 58, 66],
+    skyBottom: [56, 38, 48],
   },
-  // Cavern 5+: deep volcanic basalt & glowing magma rift
+  // Cavern 5+: warm volcanic basalt lit from below by copper-amber magma glow
   magma: {
-    rock: [168, 114, 96],
-    rockDark: [38, 20, 24],
-    rim: [248, 186, 138],
-    haze: [72, 36, 44],
-    ambient: [146, 114, 112],
-    seam: [255, 128, 72],
-    accent: [255, 196, 98],
-    skyTop: [54, 26, 32],
-    skyBottom: [26, 12, 18],
+    rock: [192, 132, 108],
+    rockDark: [54, 28, 34],
+    rim: [255, 202, 150],
+    haze: [112, 58, 56],
+    ambient: [186, 148, 136],
+    seam: [255, 142, 82],
+    accent: [255, 206, 108],
+    skyTop: [76, 42, 50],
+    skyBottom: [106, 50, 44],
   },
 }
 
@@ -132,8 +132,8 @@ export function sampleCavernPalette(
 ): CavernPalette {
   const theme = BIOMES[biome]
   // Deeper cycles gently darken ambient light so the lamp carries more weight,
-  // while keeping every cavern warm and legible.
-  const deepDarken = Math.min(0.22, Math.max(0, (cavern - 4) * 0.025))
+  // while keeping every biome warm, colourful and clearly readable.
+  const deepDarken = Math.min(0.10, Math.max(0, (cavern - 5) * 0.014))
   copyRgb(out.rock, theme.rock)
   copyRgb(out.rockDark, theme.rockDark)
   copyRgb(out.rim, theme.rim)

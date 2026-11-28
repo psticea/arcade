@@ -433,13 +433,17 @@ function updateDust(
   }
 }
 
-/** Frame the whole cavern: tighter horizontal fit and clean vertical framing on portrait phones. */
+/**
+ * Frame the whole cavern: on portrait phones, pads sit within x ∈ [13..67], so
+ * framing 68 world units across zooms the cave in noticeably bigger and fills
+ * the viewport cleanly between the top header and the bottom legend cards.
+ */
 function frameOverview(camera: Camera, portrait: boolean): void {
-  camera.fitW = portrait ? WORLD_WIDTH + 0.8 : WORLD_WIDTH + 4
+  camera.fitW = portrait ? 68.5 : WORLD_WIDTH + 4
   camera.fitH = WORLD_HEIGHT + 2
   camera.x = WORLD_WIDTH / 2
   camera.y = portrait ? WORLD_HEIGHT * 0.48 : WORLD_HEIGHT / 2
-  camera.anchor = portrait ? 0.44 : 0.5
+  camera.anchor = portrait ? 0.45 : 0.5
 }
 
 /** Cut straight to the overview, for the start of a new cavern. */

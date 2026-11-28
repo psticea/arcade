@@ -216,15 +216,19 @@ function expedition(seed: number, choose: (state: DescentState) => number) {
   return { score: state.score, caverns: state.cavern, fuelAfter }
 }
 
-/** Nearest pad, with the richer ones treated as closer while the tank allows. */
-function readTheCave(state: DescentState): number {
+/** Manage the tank: commit to the x8 chasm while flush, refuel at the x1 depot when below 60%. */
+function manageTheTank(state: DescentState): number {
+  return state.fuel > 60 ? 8 : 1
+}
+
+/** Blindly drop onto whichever pad is horizontally closest, ignoring fuel. */
+function nearestPad(state: DescentState): number {
   let best = 1
-  let bestCost = Infinity
+  let bestDist = Infinity
   for (const pad of state.terrain.pads) {
-    const distance = Math.abs((pad.left + pad.right) / 2 - state.ship.x)
-    const cost = distance / (state.fuel > 45 ? Math.sqrt(pad.multiplier) : 1)
-    if (cost < bestCost) {
-      bestCost = cost
+    const d = Math.abs((pad.left + pad.right) / 2 - state.ship.x)
+    if (d < bestDist) {
+      bestDist = d
       best = pad.multiplier
     }
   }
@@ -232,19 +236,78 @@ function readTheCave(state: DescentState): number {
 }
 
 describe('DESCENT fuel clock', () => {
-  it('landing only on the x1 depot still starves, and loses to reading the cave', () => {
+  it('managing fuel beats nearest-pad, depot-only, and chasm-only play', () => {
     let safeScore = 0
-    let mixedScore = 0
-    for (let seed = 0; seed < 8; seed++) {
+    let nearestScore = 0
+    let chasmScore = 0
+    let fuelAwareScore = 0
+    for (let seed = 0; seed < 16; seed++) {
       const safe = expedition(seed, () => 1)
-      // Even a perfect diet of depots runs the tank down: the middle of a run
-      // has to carry pressure, not just its end.
+      // Even a pure diet of depots runs the tank down: the middle of a run
+      // carries real fuel pressure, not just its end.
       expect(safe.caverns).toBeLessThan(25)
       expect(Math.min(...safe.fuelAfter.slice(3, 10))).toBeLessThan(70)
       safeScore += safe.score
-      mixedScore += expedition(seed, readTheCave).score
+      nearestScore += expedition(seed, nearestPad).score
+      chasmScore += expedition(seed, () => 8).score
+      fuelAwareScore += expedition(seed, manageTheTank).score
     }
-    expect(mixedScore).toBeGreaterThan(safeScore * 1.5)
+    expect(fuelAwareScore).toBeGreaterThan(nearestScore * 1.15)
+    expect(fuelAwareScore).toBeGreaterThan(safeScore * 1.2)
+    expect(fuelAwareScore).toBeGreaterThan(chasmScore * 1.8)
+  })
+
+  it('ramps difficulty smoothly across caverns 1-3 without a cliff at cavern 2', () => {
+    const idle: DescentInput = {
+      rotateLeft: false, rotateRight: false, thrust: false, survey: false, hardBurn: false,
+    }
+    // Reactive novice: brakes when vy > 3 with 250ms reaction lag and noisy steering toward x1.
+    const noviceLands = (depth: number, seeds = 40) => {
+      let landed = 0
+      const stepDt = 1 / 60
+      for (let seed = 0; seed < seeds; seed++) {
+        const rng = createRng(seed)
+        const st = createState(rng, seed)
+        for (let c = 0; c < depth; c++) nextCavern(st, rng)
+        released(st)
+        const b = createRng(seed * 7 + 1)
+        const hist: { vy: number; x: number }[] = []
+        let thrust = false
+        let steer = 0
+        let steerT = 0
+        for (let i = 0; i < Math.round(60 / stepDt) && st.phase === 'flying'; i++) {
+          hist.push({ vy: st.ship.vy, x: st.ship.x })
+          const seen = hist[Math.max(0, hist.length - 1 - Math.round(0.25 / stepDt))]!
+          if (seen.vy > 3) thrust = true
+          else if (seen.vy < 0.2) thrust = false
+          steerT -= stepDt
+          if (steerT <= 0) {
+            steerT = b.range(0.2, 0.6)
+            const pad = st.terrain.pads.find((p) => p.multiplier === 1)!
+            const dx = (pad.left + pad.right) / 2 - seen.x
+            steer = Math.abs(dx) < 2 ? 0 : Math.sign(dx)
+            if (b.chance(0.15)) steer = b.chance(0.5) ? 1 : -1
+          }
+          const tilt = st.ship.angle
+          step(st, {
+            ...idle,
+            thrust,
+            rotateLeft: steer < 0 && tilt > -0.3,
+            rotateRight: steer > 0 && tilt < 0.3,
+          }, stepDt, rng)
+        }
+        if (st.phase === 'landed') landed += 1
+      }
+      return landed
+    }
+
+    const c1 = noviceLands(0)
+    const c2 = noviceLands(1)
+    const c5 = noviceLands(4)
+    expect(c1).toBeGreaterThanOrEqual(24)
+    // Cavern 2 should keep at least half of Cavern 1's novice success rate — no cliff.
+    expect(c2).toBeGreaterThanOrEqual(Math.floor(c1 * 0.5))
+    expect(c2).toBeGreaterThan(c5)
   })
 
   it('welcomes beginners on Cavern 1 while escalating so random play fails deeper down', () => {

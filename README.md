@@ -36,14 +36,16 @@ the decision the game turns on.
 Each cavern opens on the whole cave with the drone holding station at the top;
 it drops on the first fresh press of a control (keyboard, touch, or desktop
 click-and-drag to thrust and steer, right-click to survey), and a legend under
-the cave spells out each pad's worth and fuel return. Cavern 1 opens in a wide,
-welcoming Sunlit Grotto with an extra-wide ×1 depot right beneath the drop and a
-gentle approach cushion, while ×3 and ×8 still tempt on the flanks. Deeper
-caverns shuffle the pads, tighten clearance, and introduce thermal updrafts for
-free lift and floating survey cores (+250 × run mult, +5 fuel) that reward bold
-routes. In flight the camera follows the drone, zoomed by altitude and banked
-only slightly, and SURVEY pulls back to the whole cave again *and stops time*
-while held, so planning never costs altitude.
+the cave spells out each pad's worth and fuel return. Caverns 1–3 ease pilots
+in progressively — starting with an extra-wide ×1 depot and air cushion in the
+Sunlit Grotto, ramping speed tolerance and lateral distance over Caverns 2–3,
+and then opening into the full three-way fuel-vs-points decision: ×3 in the
+centre, ×1 fuel depot on one flank, and ×8 chasm vault on the opposite flank.
+Deeper caverns also introduce tapered thermal updraft plumes for free lift and
+floating survey cores (+900 × run mult, +10 fuel) along riskier lines. In flight
+the camera follows the drone, zoomed by altitude and banked only slightly, and
+SURVEY pulls back to the whole cave again *and stops time* while held, so
+planning never costs altitude.
 
 Steering is rate-controlled: holding ◀/▶ leans the drone and letting go stops the
 turn, after which a gyro eases it back to level. The lean is capped, so a held

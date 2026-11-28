@@ -115,10 +115,12 @@ export function drawVignette(frame: DescentFrame, fuel: number): void {
   const { vignette } = getOverlays(frame)
   ctx.drawImage(vignette, 0, 0, frame.width, frame.height)
 
-  // Low fuel pulses a warm crimson frame around the edges.
+  // Low fuel glows a warm crimson frame around the edges (steady under reduced motion).
   const low = clamp(1 - fuel / (FUEL_CAPACITY * 0.2), 0, 1)
   if (low > 0.01) {
-    const pulse = low * (0.45 + 0.55 * Math.sin(frame.view.time * (4 + low * 6)))
+    const pulse = frame.reducedMotion
+      ? low * 0.75
+      : low * (0.55 + 0.45 * Math.sin(frame.view.time * (3.2 + low * 2.8)))
     const edge = Math.min(frame.width, frame.height) * 0.14
     ctx.save()
     ctx.strokeStyle = `rgba(210,32,48,${0.36 * pulse})`
@@ -192,10 +194,13 @@ export function drawPadLabels(frame: DescentFrame, state: DescentState, camera: 
     const label = `×${pad.multiplier}`
     toScreen(camera, centre, pad.y, point)
     const onScreen = point.x > 24 && point.x < frame.width - 24
-      && point.y > frame.insetTop && point.y + 32 < frame.height - frame.insetBottom + 10
+      && point.y > frame.insetTop
+      && (frame.sideControls
+        ? point.y < frame.height - 14
+        : point.y + 32 < frame.height - frame.insetBottom + 10)
 
     if (onScreen) {
-      const y = point.y + 20
+      const y = frame.sideControls ? Math.min(point.y + 20, frame.height - 18) : point.y + 20
       const w = pad.multiplier >= 8 ? 50 : 46
       ctx.fillStyle = 'rgba(10,13,22,0.84)'
       pill(ctx, point.x, y, w, 24)
@@ -265,9 +270,12 @@ function drawPadLegend(
   const lowestPad = Math.max(...state.terrain.pads.map((p) => p.y))
   toScreen(camera, WORLD_WIDTH / 2, lowestPad, point)
   const cardH = 80
-  const idealTop = point.y + 42
-  const top = Math.min(idealTop, rect.bottom - cardH - 6)
-  if (top < point.y + 28 || top + cardH > rect.bottom - 2) return
+  // Anchor the legend neatly near the bottom of the usable area (just above the
+  // thumb controls) so there is no dead void between the cave, legend, and buttons.
+  const minTop = point.y + 34
+  const maxTop = rect.bottom - cardH - 8
+  if (minTop > maxTop) return
+  const top = Math.min(maxTop, Math.max(minTop, maxTop - 10))
 
   const gap = 10
   const cardW = Math.min(118, (frame.width - 32 - gap * 2) / 3)
@@ -284,9 +292,9 @@ function drawPadLegend(
 
     ctx.beginPath()
     ctx.roundRect(x, top, cardW, cardH, 10)
-    ctx.fillStyle = 'rgba(10,13,24,0.84)'
+    ctx.fillStyle = 'rgba(10,13,24,0.86)'
     ctx.fill()
-    ctx.strokeStyle = css(colour, pad.multiplier >= 8 ? 0.78 : 0.55)
+    ctx.strokeStyle = css(colour, pad.multiplier >= 8 ? 0.82 : 0.58)
     ctx.lineWidth = pad.multiplier >= 8 ? 1.5 : 1
     ctx.stroke()
 
@@ -295,20 +303,24 @@ function drawPadLegend(
     ctx.fillText(`×${pad.multiplier}`, mid, top + 23)
 
     ctx.font = `700 10px ${DISPLAY_FONT}`
-    ctx.fillStyle = css(LAMP, 0.72)
-    const sub = pad.multiplier >= 8 ? 'CHASM' : pad.multiplier >= 3 ? 'MEDIUM' : 'DEPOT'
+    ctx.fillStyle = css(LAMP, 0.74)
+    const sub = pad.multiplier >= 8 ? 'CHASM' : pad.multiplier >= 3 ? 'OUTPOST' : 'DEPOT'
     ctx.fillText(sub, mid, top + 45)
 
+    // Fuel returned: 3 pips for the depot, 1 dim pip for trickle pads so the
+    // tank-vs-points trade reads at a single glance.
     const refuel = padRefuel(pad.multiplier)
-    const pips = refuel >= 1.1 ? 3 : refuel >= 0.8 ? 2 : 1
-    ctx.fillStyle = css(LAMP, 0.62)
+    const pips = refuel >= 1 ? 3 : refuel >= 0.3 ? 2 : 1
+    ctx.fillStyle = css(LAMP, 0.65)
     ctx.textAlign = 'right'
     ctx.fillText('FUEL', mid - 4, top + 65)
     ctx.textAlign = 'center'
     for (let p = 0; p < 3; p++) {
       ctx.beginPath()
       ctx.arc(mid + 9 + p * 10, top + 64.5, 3.3, 0, Math.PI * 2)
-      ctx.fillStyle = p < pips ? css(EXHAUST) : 'rgba(255,255,255,0.16)'
+      ctx.fillStyle = p < pips
+        ? css(pips === 3 ? EXHAUST : APPROACH_FAIR, pips === 3 ? 1 : 0.55)
+        : 'rgba(255,255,255,0.14)'
       ctx.fill()
     }
   })
@@ -521,27 +533,27 @@ export function drawImpact(frame: DescentFrame, state: DescentState): void {
   const { ctx, view } = frame
   if (state.phase === 'wrecked' || state.phase === 'stranded') {
     const t = clamp(view.wreckedFor / 1.3, 0, 1)
-    if (state.phase === 'wrecked') {
+    if (state.phase === 'wrecked' && !frame.reducedMotion) {
       ctx.save()
       ctx.globalCompositeOperation = 'lighter'
-      ctx.fillStyle = css(EXHAUST_HARD, Math.max(0, 1 - t * 2.2) * 0.36)
+      ctx.fillStyle = css(EXHAUST_HARD, Math.max(0, 1 - t * 2.2) * 0.32)
       ctx.fillRect(0, 0, frame.width, frame.height)
       ctx.restore()
     }
     ctx.fillStyle = `rgba(4,3,6,${t * 0.45})`
     ctx.fillRect(0, 0, frame.width, frame.height)
-  } else {
+  } else if (!frame.reducedMotion) {
     if (view.landFlash > 0.001) {
       ctx.save()
       ctx.globalCompositeOperation = 'lighter'
-      ctx.fillStyle = css(LAMP, view.landFlash * view.landFlash * 0.12)
+      ctx.fillStyle = css(LAMP, view.landFlash * view.landFlash * 0.1)
       ctx.fillRect(0, 0, frame.width, frame.height)
       ctx.restore()
     }
     if (view.scrapeFlash > 0.001) {
       ctx.save()
       ctx.globalCompositeOperation = 'lighter'
-      ctx.fillStyle = css(EXHAUST, view.scrapeFlash * 0.1)
+      ctx.fillStyle = css(EXHAUST, view.scrapeFlash * 0.08)
       ctx.fillRect(0, 0, frame.width, frame.height)
       ctx.restore()
     }
