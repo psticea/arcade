@@ -81,44 +81,44 @@ export function InitialsEntry({ score, onSubmit, touch, initial, armed = true }:
 
   return (
     <div className="overlay" data-settling={armed ? undefined : 'true'}>
-      <p className="overlay-kicker">NEW HIGH SCORE</p>
-      <p className="overlay-title is-score">{formatScore(score)}</p>
-      <div className="initials">
-        {lettersRef.current.map((letterIndex, i) => {
-          const character = ALPHABET[letterIndex] ?? 'A'
-          const active = i === positionRef.current
-          return touch ? (
-            <div key={i} className="initial-column">
-              <button
-                type="button"
-                className="initial-step"
-                onClick={() => { cycle(i, -1); getAudio().play(SFX.move()) }}
-                aria-label={`Previous letter for position ${i + 1}`}
-              >▲</button>
-              <span className={`initial${active ? ' is-active' : ''}`}>
+      <div className="overlay-card">
+        <p className="overlay-kicker">NEW HIGH SCORE</p>
+        <p className="overlay-title is-score">{formatScore(score)}</p>
+        <div className="initials">
+          {lettersRef.current.map((letterIndex, i) => {
+            const character = ALPHABET[letterIndex] ?? 'A'
+            const active = i === positionRef.current
+            return touch ? (
+              <div key={i} className="initial-column">
+                <button
+                  type="button"
+                  className="initial-step"
+                  onClick={() => { cycle(i, -1); getAudio().play(SFX.move()) }}
+                  aria-label={`Previous letter for position ${i + 1}`}
+                >▲</button>
+                <span className={`initial${active ? ' is-active' : ''}`}>
+                  {character === ' ' ? '_' : character}
+                </span>
+                <button
+                  type="button"
+                  className="initial-step"
+                  onClick={() => { cycle(i, 1); getAudio().play(SFX.move()) }}
+                  aria-label={`Next letter for position ${i + 1}`}
+                >▼</button>
+              </div>
+            ) : (
+              <span key={i} className={`initial${active ? ' is-active' : ''}`}>
                 {character === ' ' ? '_' : character}
               </span>
-              <button
-                type="button"
-                className="initial-step"
-                onClick={() => { cycle(i, 1); getAudio().play(SFX.move()) }}
-                aria-label={`Next letter for position ${i + 1}`}
-              >▼</button>
-            </div>
-          ) : (
-            <span key={i} className={`initial${active ? ' is-active' : ''}`}>
-              {character === ' ' ? '_' : character}
-            </span>
-          )
-        })}
-      </div>
-      {touch ? (
+            )
+          })}
+        </div>
+        {/* Clickable on every device: a mouse-only desktop player has no other way out. */}
         <button type="button" className="overlay-button is-primary" onClick={commit}>
           CONFIRM
         </button>
-      ) : (
-        <p className="overlay-hint">↑↓ letter · ←→ position · SPACE confirm</p>
-      )}
+        {!touch && <p className="overlay-hint">↑↓ letter · ←→ position · SPACE confirm</p>}
+      </div>
     </div>
   )
 }

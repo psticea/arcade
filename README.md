@@ -106,18 +106,21 @@ the family waddles at the pace of its littlest member (every duckling slows each
 hop), and every duckling is one more square of line still standing in the road or
 riding the river behind Mama, with nowhere safe to wait. A caught duckling runs
 back to its nest and everyone behind it panics and follows, so a hit near the
-front can cost most of the family — but never one of Mama's lives. Each break
-in the line takes 1,500 off the level's clear bonus, so a careful player's best
-line is usually three, not five. A bump on Mama
+front can cost most of the family — but never one of Mama's lives. Each break in the line takes 1,750 off the level's clear bonus, so a careful
+player's best line is usually three, not five. A bump on Mama
 sends the whole line back. SPACE flaps two squares over whatever is in between — a
 dashed ring shows where — and the line follows her footprints, so it skips that
 square too.
 
 The board is portrait and built for a phone: one swipe anywhere is one hop (keep
 the finger down to keep hopping), tap to hop the way Mama faces, FLAP under the
-right thumb. The art is a sunny storybook park with ink outlines — cars with headlight
-eyes and grins, grumpy trucks, sleepy turtles that turn orange and sweat before
-they dive, and ducklings that wave when Mama comes close.
+right thumb; on desktop, arrows or clicking/dragging the board hop and SPACE or
+right-clicking flaps. Traffic flow and lane mix vary between runs, and from
+level 5 the park rotates distinct illustrated conditions (Autumn Rush, Rainy
+Tide, Dusk Current, and Twilight Express from level 8). The art is a sunny
+storybook park with ink outlines — cars with headlight eyes and grins, grumpy
+trucks, sleepy turtles that turn orange and sweat before they dive, and
+ducklings that wave when Mama comes close.
 
 Modes: **ARCADE**, and **DAILY** (everyone gets the same traffic).
 
@@ -134,7 +137,7 @@ losing the multiplier, at the cost of a genuinely tight window.
 npm install
 npm run dev      # http://localhost:5173/arcade/
 npm run build    # typecheck + production build
-npm test         # 182 tests
+npm test         # 190 tests
 ```
 
 Deployed to GitHub Pages from `main` (see `.github/workflows/deploy.yml`), which
@@ -214,7 +217,7 @@ Shared foundations, all decided by measurement rather than taste:
 
 ## Tests
 
-182 tests. The game rules run as pure simulations in Node; the touch controls and
+190 tests. The game rules run as pure simulations in Node; the touch controls and
 initials entry run under jsdom.
 
 Beyond the usual unit coverage, several tests exist to catch the failures that

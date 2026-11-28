@@ -355,11 +355,30 @@ body,
   align-items: center;
   justify-content: center;
   gap: 14px;
-  padding: 32px;
+  padding: 16px;
   text-align: center;
-  background: rgba(3, 4, 10, 0.86);
-  backdrop-filter: blur(6px);
+  /* A light dim, not a black wall: the game's own scene stays visible behind
+     the card, so the end of a run still looks like the game it ended in. */
+  background: rgba(6, 8, 14, 0.5);
+  backdrop-filter: blur(2px);
   animation: fade-in 180ms ease;
+}
+
+.overlay-card {
+  width: 100%;
+  max-width: 420px;
+  max-height: 100%;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 26px 22px 22px;
+  background: rgba(16, 18, 28, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-top: 3px solid var(--accent);
+  border-radius: 18px;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
 }
 
 .overlay-kicker {
@@ -375,7 +394,7 @@ body,
   font-weight: 900;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.06em;
-  text-shadow: 0 0 32px color-mix(in srgb, var(--accent) 45%, transparent);
+  text-shadow: 0 2px 0 rgba(0, 0, 0, 0.35);
 }
 
 /* Score digits use the body face: Orbitron's slashed zero reads as an icon. */
@@ -401,9 +420,9 @@ body,
   min-height: 44px;
   padding: 12px 24px;
   background: transparent;
-  border: 1px solid var(--border);
+  border: 1px solid rgba(255, 255, 255, 0.2);
   border-radius: 8px;
-  color: var(--text-dim);
+  color: rgba(233, 236, 245, 0.8);
   font-family: var(--font-display);
   font-size: 11px;
   letter-spacing: 0.16em;
@@ -1081,4 +1100,12 @@ body,
 /* End screens ignore taps for a moment after they appear (see GameHost). */
 .overlay[data-settling] button {
   pointer-events: none;
+}
+
+/* Desktop screens sit further from the eye than a phone: scale the HUD up. */
+@media (min-width: 1200px) and (pointer: fine) {
+  .hud { padding: 24px 34px; }
+  .hud-label { font-size: 12px; }
+  .hud-value { font-size: 26px; }
+  .hud-score { font-size: 36px; }
 }
