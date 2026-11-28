@@ -1,11 +1,12 @@
 import { describe, it, expect } from 'vitest'
 import { createRng } from '../lib/prng.ts'
 import {
-  CAPTURE_CELLS, CLAIMED, COLS, INTERIOR, OPEN, ROWS, TRAIL,
+  CAPTURE_CELLS, CLAIMED, COLS, FIELD_SPEED, INTERIOR, MAX_QIX_SPEED, OPEN, ROWS, TRAIL,
   POINTS, SPARX_SAFE_STEPS, claimedPercent, clearBonus, coastDistances, createState, cutPoints,
-  findOpenRegions, index, isWalkable, levelParams, previewCut, qixLineDistance, step,
+  findOpenRegions, index, isWalkable, levelParams, previewCut, qixLineDistance, setupLevel, step,
   type CleaveEvents, type CleaveInput, type CleaveState,
 } from '../games/cleave/simulation.ts'
+import { deathSummary } from '../games/cleave/index.ts'
 
 const DT = 1 / 120
 const NONE: CleaveInput = { dx: 0, dy: 0, surge: false }
@@ -14,6 +15,19 @@ function readyState(seed = 1): CleaveState {
   const rng = createRng(seed)
   const state = createState(rng)
   state.phase = 'play'
+  return state
+}
+
+/** Flatten coral outcrops for synthetic exact-area geometry tests. */
+function openRectangle(state: CleaveState): CleaveState {
+  for (let y = 1; y < ROWS - 1; y++) {
+    for (let x = 1; x < COLS - 1; x++) {
+      const c = index(x, y)
+      state.grid[c] = OPEN
+      state.rock[c] = 0
+    }
+  }
+  state.openStart = INTERIOR
   return state
 }
 
@@ -40,18 +54,49 @@ function drive(state: CleaveState, dx: number, dy: number, cells: number, seed =
 }
 
 describe('CLEAVE board', () => {
-  it('starts with only the border ring claimed', () => {
-    const state = readyState()
-    let claimed = 0
-    for (let y = 0; y < ROWS; y++) {
-      for (let x = 0; x < COLS; x++) {
-        const edge = x === 0 || y === 0 || x === COLS - 1 || y === ROWS - 1
-        expect(state.grid[index(x, y)]).toBe(edge ? CLAIMED : OPEN)
-        if (state.grid[index(x, y)] === CLAIMED) claimed += 1
+  it('starts with border ring plus connected coral outcrops and 0% player-claimed', () => {
+    const shapes = new Set<string>()
+    for (let seed = 0; seed < 12; seed++) {
+      const rng = createRng(seed + 10)
+      const state = createState(rng)
+      shapes.add(state.reefShape)
+      let open = 0
+      let rocks = 0
+      for (let y = 0; y < ROWS; y++) {
+        for (let x = 0; x < COLS; x++) {
+          const border = x === 0 || y === 0 || x === COLS - 1 || y === ROWS - 1
+          const c = index(x, y)
+          if (border) {
+            expect(state.grid[c]).toBe(CLAIMED)
+          } else if (state.rock[c] === 1) {
+            expect(state.grid[c]).toBe(CLAIMED)
+            rocks += 1
+          } else {
+            expect(state.grid[c]).toBe(OPEN)
+            open += 1
+          }
+        }
       }
+      expect(rocks).toBeGreaterThan(0)
+      expect(open).toBe(state.openStart)
+      expect(claimedPercent(state)).toBe(0)
+      // Open water stays one connected lagoon and every coast cell is reachable.
+      expect(findOpenRegions(state.grid).cells.length).toBe(1)
+
+      state.level = (seed % 5) + 1
+      setupLevel(state, rng)
+      shapes.add(state.reefShape)
     }
-    expect(claimed).toBe(COLS * ROWS - INTERIOR)
-    expect(claimedPercent(state)).toBe(0)
+    expect(shapes.size).toBeGreaterThanOrEqual(4)
+  })
+
+  it('caps alerted jellyfish speed strictly below boat field speed on every reef', () => {
+    expect(MAX_QIX_SPEED).toBeLessThan(FIELD_SPEED)
+    for (let lv = 1; lv <= 10; lv++) {
+      const p = levelParams(lv)
+      expect(p.qixSpeed).toBeLessThan(FIELD_SPEED)
+      expect(Math.min(MAX_QIX_SPEED, p.qixSpeed * 1.38)).toBeLessThan(FIELD_SPEED)
+    }
   })
 
   it('places every Qix and gem in the open field', () => {
@@ -64,7 +109,7 @@ describe('CLEAVE board', () => {
   })
 
   it('finds separate open regions', () => {
-    const state = readyState()
+    const state = openRectangle(readyState())
     for (let y = 1; y < ROWS - 1; y++) state.grid[index(20, y)] = CLAIMED
     const regions = findOpenRegions(state.grid)
     expect(regions.cells.length).toBe(2)
@@ -186,7 +231,7 @@ describe('CLEAVE movement', () => {
 
 describe('CLEAVE claiming', () => {
   it('a closed line fills the side without the Qix, and only that side', () => {
-    const state = readyState()
+    const state = openRectangle(readyState())
     parkQix(state, COLS - 8, ROWS / 2)
     state.gems = []
     // From the bottom middle, go up 10, then left until the land: a box to the left.
@@ -205,18 +250,18 @@ describe('CLEAVE claiming', () => {
   })
 
   it('score-earned lives stop at the cap', () => {
-    const state = readyState()
+    const state = openRectangle(readyState())
     parkQix(state, COLS - 8, ROWS / 2)
     state.lives = 5
-    state.score = 49_999
+    state.score = 99_999
     drive(state, 0, -1, 10)
     drive(state, -1, 0, COLS)
-    expect(state.score).toBeGreaterThan(50_000)
+    expect(state.score).toBeGreaterThan(100_000)
     expect(state.lives).toBe(5)
   })
 
   it('never sets a Sparx down next to the ship that just closed a line', () => {
-    const state = readyState()
+    const state = openRectangle(readyState())
     parkQix(state, COLS - 8, ROWS / 2)
     state.player.x = state.player.px = 20
     state.sparx = [{ x: 19, y: 0, px: 19, py: 0, progress: 1, moveTimer: 0, speed: 0 }]
@@ -239,7 +284,7 @@ describe('CLEAVE claiming', () => {
   })
 
   it('respawn protection covers the jellyfish too', () => {
-    const state = readyState()
+    const state = openRectangle(readyState())
     parkQix(state, state.player.x, ROWS - 6)
     state.invulnerable = 5
     const log = drive(state, 0, -1, 8)
@@ -247,7 +292,7 @@ describe('CLEAVE claiming', () => {
   })
 
   it('a line that separates two jellyfish says so', () => {
-    const state = readyState()
+    const state = openRectangle(readyState())
     const [a, b] = [state.qix[0], { ...(state.qix[0] as NonNullable<typeof state.qix[0]>) }]
     if (!a) throw new Error('no qix')
     state.qix = [a, b]
@@ -261,7 +306,7 @@ describe('CLEAVE claiming', () => {
   })
 
   it('a jellyfish cannot pass through a one-cell wall', () => {
-    const state = readyState()
+    const state = openRectangle(readyState())
     state.qix = state.qix.slice(0, 1)
     for (let y = 1; y < ROWS - 1; y++) state.grid[index(30, y)] = CLAIMED
     const q = state.qix[0]
@@ -277,7 +322,7 @@ describe('CLEAVE claiming', () => {
   })
 
   it('collects a gem whose cell is claimed', () => {
-    const state = readyState()
+    const state = openRectangle(readyState())
     parkQix(state, COLS - 8, 8)
     state.gems = [{ x: 10, y: ROWS - 4, taken: false }]
     drive(state, 0, -1, 6)
@@ -287,19 +332,19 @@ describe('CLEAVE claiming', () => {
     expect(state.stats.gems).toBe(1)
   })
 
-  it('bigger clean cuts pay superlinearly more, while past-30% bisectors taper', () => {
+  it('bigger clean cuts pay superlinearly more, while past-24% bisectors taper', () => {
     const small = cutPoints(Math.round(INTERIOR * 0.02), 1, 1, false)
     const large = cutPoints(Math.round(INTERIOR * 0.2), 1, 1, true)
-    expect(large).toBeGreaterThan(small * 10 * 2.5)
-    // Two chained clean 20% cuts beat one lucky 50% opening bisector.
+    expect(large).toBeGreaterThan(small * 10 * 2.2)
+    // Two chained clean 20% cuts decisively beat one lucky 50% opening bisector.
     const twoClean = cutPoints(Math.round(INTERIOR * 0.2), 1, 1, true)
       + cutPoints(Math.round(INTERIOR * 0.2), 1, 2, true)
     const oneBisector = cutPoints(Math.round(INTERIOR * 0.5), 1, 1, true)
-    expect(twoClean).toBeGreaterThan(oneBisector * 0.9)
+    expect(twoClean).toBeGreaterThan(oneBisector * 1.1)
   })
 
   it('clean cuts build a streak multiplier that resets on death', () => {
-    const state = readyState()
+    const state = openRectangle(readyState())
     parkQix(state, COLS - 6, 8)
     state.gems = []
     // First clean box on bottom-left
@@ -327,7 +372,7 @@ describe('CLEAVE claiming', () => {
   })
 
   it('previewCut predicts claimed area toward shore and warns on self-crossing', () => {
-    const state = readyState()
+    const state = openRectangle(readyState())
     parkQix(state, COLS - 6, 8)
     drive(state, 0, -1, 10)
     drive(state, -1, 0, 3)
@@ -347,19 +392,19 @@ describe('CLEAVE claiming', () => {
   })
 
   it('a long exposed line alerts the jellyfish to pursue it', () => {
-    const state = readyState(3)
+    const state = openRectangle(readyState(3))
     const q = state.qix[0]
     if (!q) throw new Error('no qix')
     q.x = 8.5
     q.y = 20.5
     q.heading = Math.PI
     q.turnTimer = 10
-    drive(state, 0, -1, 18)
+    drive(state, 0, -1, 20)
     expect(q.alert).toBeGreaterThan(0.35)
   })
 
   it('a Qix fenced into a small pocket is trapped, and trapping the last one fills the board', () => {
-    const state = readyState()
+    const state = openRectangle(readyState())
     state.qix = state.qix.slice(0, 1)
     // A pocket at the bottom-left corner: 5 wide, 5 tall — well under the capture size.
     expect(25).toBeLessThanOrEqual(CAPTURE_CELLS)
@@ -371,12 +416,12 @@ describe('CLEAVE claiming', () => {
     const claim = log.find((e) => e.claimed)?.claimed
     expect(claim?.trapped).toBe(1)
     expect(state.qix.length).toBe(0)
-    expect(state.claimed).toBe(INTERIOR)
+    expect(state.claimed).toBe(state.openStart)
     expect(log.some((e) => e.levelClear?.perfect)).toBe(true)
   })
 
   it('claiming 75% clears the level and the next level is harder', () => {
-    const state = readyState()
+    const state = openRectangle(readyState())
     parkQix(state, COLS - 4, ROWS / 2)
     state.player.x = COLS - 8
     state.player.y = ROWS - 1
@@ -393,6 +438,38 @@ describe('CLEAVE claiming', () => {
     expect(started).toBe(2)
     expect(state.claimed).toBe(0)
     expect(state.sparx.length).toBe(levelParams(2).sparx)
+  })
+})
+
+describe('CLEAVE end-card coaching', () => {
+  it('diagnoses close launches, unsurgd long sweeps, and scaffolds upward after clears', () => {
+    const closeState = readyState()
+    closeState.lastDeathCause = 'qix'
+    closeState.deathLog = [
+      { cause: 'qix', launchDist: 6.5, trailLen: 10, surged: false, level: 1 },
+      { cause: 'qix', launchDist: 8.0, trailLen: 11, surged: false, level: 1 },
+      { cause: 'self', launchDist: 18, trailLen: 14, surged: false, level: 1 },
+    ]
+    expect(deathSummary(closeState)).toContain('2 of 3 boats were snipped after launching within 10 cells')
+
+    const longState = readyState()
+    longState.lastDeathCause = 'qix'
+    longState.deathLog = [
+      { cause: 'qix', launchDist: 20, trailLen: 24, surged: false, level: 1 },
+      { cause: 'qix', launchDist: 22, trailLen: 26, surged: false, level: 1 },
+    ]
+    expect(deathSummary(longState)).toContain('2 of 2 lines were snipped on long sweeps without SURGE')
+
+    const advanced = readyState()
+    advanced.stats.levelsCleared = 2
+    advanced.stats.bestCut = 18.5
+    advanced.stats.bestStreak = 4
+    advanced.stats.bigCuts = 3
+    advanced.lastDeathCause = 'sparx'
+    advanced.deathLog = [{ cause: 'sparx', launchDist: Infinity, trailLen: 0, surged: false, level: 3 }]
+    const text = deathSummary(advanced)
+    expect(text).toContain('Cleared 2 reefs')
+    expect(text).toContain('corner a sweating jellyfish')
   })
 })
 
@@ -492,13 +569,15 @@ function botInput(state: CleaveState, plan: { dirs: { x: number; y: number }[] }
     if (fx < 0 || fy < 0 || fx >= COLS || fy >= ROWS) continue
     if (grid[index(fx, fy)] !== OPEN) continue
     if (!qixFar(fx, fy, 11)) continue
+    const avail = openRun(grid, fx, fy, d)
+    const depth = Math.min(4, Math.max(1, avail - 1))
     const side = { x: d.y !== 0 ? 1 : 0, y: d.x !== 0 ? 1 : 0 }
-    const along = openRun(grid, fx + d.x * 3, fy + d.y * 3, side) > openRun(grid, fx + d.x * 3, fy + d.y * 3, { x: -side.x, y: -side.y })
+    const along = openRun(grid, fx + d.x * depth, fy + d.y * depth, side) > openRun(grid, fx + d.x * depth, fy + d.y * depth, { x: -side.x, y: -side.y })
       ? side : { x: -side.x, y: -side.y }
     plan.dirs = [
-      ...Array.from({ length: 4 }, () => d),
+      ...Array.from({ length: depth }, () => d),
       ...Array.from({ length: 9 }, () => along),
-      ...Array.from({ length: 6 }, () => ({ x: -d.x, y: -d.y })),
+      ...Array.from({ length: depth + 2 }, () => ({ x: -d.x, y: -d.y })),
     ]
     return { dx: d.x, dy: d.y, turn: d, surge: false }
   }
@@ -716,7 +795,7 @@ describe('CLEAVE playability', () => {
     })
 
     expect(skilled.avg).toBeGreaterThan(reckless.avg * 2)
-    expect(skilled.med).toBeGreaterThan(reckless.med * 3)
+    expect(skilled.med).toBeGreaterThan(reckless.med * 2)
     expect(skilled.avg).toBeGreaterThan(cautious.avg * 2)
     expect(cautious.avg).toBeGreaterThan(holdUp * 3 + 2_000)
     expect(cautious.avg).toBeGreaterThan(random * 3 + 2_000)

@@ -4,9 +4,9 @@ import {
   type CleaveState, type CutPreview,
 } from './simulation.ts'
 import { renderParticles, type Juice } from '../../lib/juice.ts'
-import { angleDelta, clamp } from '../../lib/math.ts'
+import { angleDelta, clamp, formatScore } from '../../lib/math.ts'
 import * as P from './palette.ts'
-import { drawBoat, drawCaustics, drawCrab, drawJellyfish, drawPearl, paintBoard } from './art.ts'
+import { drawBoat, drawCaustics, drawCrab, drawJellyfish, drawPearl, paintBoard, paintSurround } from './art.ts'
 
 export function levelColour(level: number): string {
   return P.biomeFor(level).accent
@@ -88,14 +88,25 @@ interface Banner {
   life: number
 }
 
+export interface ClearSummary {
+  level: number
+  bonus: number
+  percent: number
+  perfect: boolean
+}
+
 export interface View {
   layer?: HTMLCanvasElement
   layerKey: string
+  surround?: HTMLCanvasElement
+  surroundKey: string
   popups: Popup[]
   flashes: Flash[]
   unzips: Unzip[]
   impacts: Impact[]
   banner?: Banner
+  /** Reef-complete card shown during `state.phase === 'clear'`. */
+  clearCard?: ClearSummary
   /** Cached projected-cut preview so flood-fill runs only when the boat moves a cell. */
   preview?: CutPreview | null
   previewKey: string
@@ -111,10 +122,12 @@ export function createView(touch = false): View {
     && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
   return {
     layerKey: '',
+    surroundKey: '',
     popups: [],
     flashes: [],
     unzips: [],
     impacts: [],
+    clearCard: undefined,
     preview: null,
     previewKey: '',
     shipAngle: -Math.PI / 2,
@@ -149,9 +162,15 @@ export function showBanner(view: View, title: string, sub: string, colour: strin
   view.banner = { title, sub, colour, age: 0, life }
 }
 
+export function showClearCard(view: View, summary: ClearSummary): void {
+  view.clearCard = summary
+  view.banner = undefined
+}
+
 /** Advance presentation-only animation. Called at the simulation rate. */
 export function updateView(view: View, state: CleaveState, dt: number): void {
   view.time += dt
+  if (state.phase !== 'clear') view.clearCard = undefined
   for (const p of view.popups) p.age += dt
   view.popups = view.popups.filter((p) => p.age < p.life)
   for (const f of view.flashes) f.age += dt
@@ -182,12 +201,8 @@ export function render(
   const { cell, ox, oy, w, h } = layout
   const biome = P.biomeFor(state.level)
 
-  // Deep calm nautical backdrop so the top shell HUD and bright sandbar both pop.
-  const bg = ctx.createLinearGradient(0, 0, 0, height)
-  bg.addColorStop(0, P.BACKDROP_TOP)
-  bg.addColorStop(1, P.BACKDROP_BOTTOM)
-  ctx.fillStyle = bg
-  ctx.fillRect(0, 0, width, height)
+  // Illustrated ocean & coastal chart surround, cached offscreen at up to 3× DPR.
+  drawSurround(ctx, state, view, layout, biome, width, height)
 
   ctx.save()
   ctx.translate(ox + juice.shakeX, oy + juice.shakeY)
@@ -211,10 +226,11 @@ export function render(
   drawImpacts(ctx, view, cell)
   ctx.restore()
 
-  // Draw characters, particles, hints & popups unclipped so border boats & shore crabs never get sliced.
+  // Draw characters, self-cross warning, particles, hints & popups unclipped on top!
   drawSparx(ctx, state, view, cell)
   drawQix(ctx, state, view, cell)
   drawPlayer(ctx, state, view, cell)
+  drawSelfCrossWarning(ctx, state, view, cell)
   renderParticles(ctx, juice.particles)
   drawHint(ctx, state, view, cell, w, h)
   drawPopups(ctx, view, cell, w)
@@ -222,7 +238,48 @@ export function render(
   ctx.restore()
 
   drawStrip(ctx, state, view, layout, biome, width, height)
-  drawBanner(ctx, view, ox + w / 2, oy + h / 2, w)
+  if (state.phase === 'clear' && view.clearCard) {
+    drawClearCard(ctx, state, view.clearCard, ox + w / 2, oy + h / 2, w, biome)
+  } else {
+    drawBanner(ctx, view, ox + w / 2, oy + h / 2, w)
+  }
+}
+
+function drawSurround(
+  ctx: CanvasRenderingContext2D,
+  state: CleaveState,
+  view: View,
+  layout: Layout,
+  biome: P.Biome,
+  width: number,
+  height: number,
+): void {
+  // On narrow portrait phones (no wide flanks for compass/atolls), a direct gradient fill
+  // avoids blitting a 3M-pixel offscreen canvas every frame and keeps 3x phones locked at 60 fps.
+  if (layout.ox < 110) {
+    const bg = ctx.createLinearGradient(0, 0, 0, height)
+    bg.addColorStop(0, '#0a2536')
+    bg.addColorStop(0.45, biome.seaDeep)
+    bg.addColorStop(1, '#081e2c')
+    ctx.fillStyle = bg
+    ctx.fillRect(0, 0, width, height)
+    return
+  }
+
+  const dpr = typeof window === 'undefined' ? 1 : Math.min(window.devicePixelRatio || 1, 3)
+  const key = `${Math.round(width)}:${Math.round(height)}:${state.level}:${dpr}`
+  if (view.surroundKey !== key || !view.surround) {
+    view.surround ??= document.createElement('canvas')
+    view.surround.width = Math.max(1, Math.ceil(width * dpr))
+    view.surround.height = Math.max(1, Math.ceil(height * dpr))
+    const sctx = view.surround.getContext('2d')
+    if (sctx) {
+      sctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+      paintSurround(sctx, width, height, layout.ox, layout.oy, layout.w, biome, state.level)
+    }
+    view.surroundKey = key
+  }
+  ctx.drawImage(view.surround, 0, 0, width, height)
 }
 
 function drawBoardFrame(ctx: CanvasRenderingContext2D, w: number, h: number, cell: number): void {
@@ -312,43 +369,9 @@ function drawCutPreview(
     view.preview = previewCut(state)
   }
   const preview = view.preview
-  if (!preview) return
+  if (!preview || preview.selfHit) return
 
   const head = playerPosition(state)
-
-  // Self-intersection warning: straight ahead hits your own live line!
-  if (preview.selfHit) {
-    const tx = (preview.selfHit.x + 0.5) * cell
-    const ty = (preview.selfHit.y + 0.5) * cell
-    ctx.save()
-    ctx.setLineDash([Math.max(3, cell * 0.45), Math.max(3, cell * 0.35)])
-    ctx.strokeStyle = P.WARN_RED
-    ctx.lineWidth = Math.max(1.8, cell * 0.22)
-    ctx.beginPath()
-    ctx.moveTo(head.x * cell, head.y * cell)
-    ctx.lineTo(tx, ty)
-    ctx.stroke()
-    ctx.setLineDash([])
-
-    // Crisp × warning marker at the crossing point.
-    const r = cell * 0.72
-    ctx.beginPath()
-    ctx.arc(tx, ty, r, 0, Math.PI * 2)
-    ctx.fillStyle = 'rgba(255, 55, 55, 0.26)'
-    ctx.fill()
-    ctx.strokeStyle = P.WARN_RED
-    ctx.lineWidth = Math.max(1.8, cell * 0.2)
-    ctx.stroke()
-    ctx.beginPath()
-    ctx.moveTo(tx - r * 0.45, ty - r * 0.45)
-    ctx.lineTo(tx + r * 0.45, ty + r * 0.45)
-    ctx.moveTo(tx + r * 0.45, ty - r * 0.45)
-    ctx.lineTo(tx - r * 0.45, ty + r * 0.45)
-    ctx.stroke()
-    ctx.restore()
-    return
-  }
-
   if (preview.cells.length === 0 || preview.landX === undefined || preview.landY === undefined) return
 
   // Soft seamless sunlit-gold wash over the cells that would be claimed (single Path2D = zero grid seams).
@@ -606,6 +629,54 @@ function drawFittedPillText(
   ctx.restore()
 }
 
+/** Drawn ABOVE the boat & trail so the red × self-crossing marker is never obscured. */
+function drawSelfCrossWarning(
+  ctx: CanvasRenderingContext2D,
+  state: CleaveState,
+  view: View,
+  cell: number,
+): void {
+  const selfHit = view.preview?.selfHit
+  if (!selfHit || !state.player.drawing || state.phase !== 'play') return
+  const head = playerPosition(state)
+  const tx = (selfHit.x + 0.5) * cell
+  const ty = (selfHit.y + 0.5) * cell
+  const pulse = view.reducedMotion ? 1 : 0.92 + Math.sin(view.time * 18) * 0.14
+
+  ctx.save()
+  ctx.setLineDash([Math.max(3, cell * 0.42), Math.max(3, cell * 0.32)])
+  ctx.strokeStyle = '#ffffff'
+  ctx.lineWidth = Math.max(3, cell * 0.34)
+  ctx.beginPath()
+  ctx.moveTo(head.x * cell, head.y * cell)
+  ctx.lineTo(tx, ty)
+  ctx.stroke()
+  ctx.strokeStyle = P.WARN_RED
+  ctx.lineWidth = Math.max(1.8, cell * 0.2)
+  ctx.stroke()
+  ctx.setLineDash([])
+
+  const r = cell * 0.9 * pulse
+  ctx.beginPath()
+  ctx.arc(tx, ty, r, 0, Math.PI * 2)
+  ctx.fillStyle = P.WARN_RED
+  ctx.fill()
+  ctx.strokeStyle = '#fffaf0'
+  ctx.lineWidth = Math.max(1.8, cell * 0.18)
+  ctx.stroke()
+
+  ctx.beginPath()
+  ctx.moveTo(tx - r * 0.42, ty - r * 0.42)
+  ctx.lineTo(tx + r * 0.42, ty + r * 0.42)
+  ctx.moveTo(tx + r * 0.42, ty - r * 0.42)
+  ctx.lineTo(tx - r * 0.42, ty + r * 0.42)
+  ctx.strokeStyle = '#fffaf0'
+  ctx.lineWidth = Math.max(2, cell * 0.22)
+  ctx.lineCap = 'round'
+  ctx.stroke()
+  ctx.restore()
+}
+
 /** Level 1 teaches itself in two quick, never-overflowing prompts until the first cut lands. */
 function drawHint(
   ctx: CanvasRenderingContext2D,
@@ -627,7 +698,10 @@ function drawHint(
     drawFittedPillText(ctx, text, boardW / 2, boardH - cell * 4.6, maxW, baseSize)
   } else {
     const text = view.touch ? 'SWIPE BACK TO SHORE TO CLAIM' : 'STEER BACK TO SHORE TO CLAIM'
-    drawFittedPillText(ctx, text, boardW / 2, cell * 3.8, maxW, baseSize)
+    // Always sit on the opposite vertical half from the ~% preview pill so they never collide.
+    const previewTop = view.preview?.landY !== undefined && view.preview.landY < ROWS * 0.42
+    const hintY = previewTop ? boardH - cell * 4.2 : cell * 3.8
+    drawFittedPillText(ctx, text, boardW / 2, hintY, maxW, baseSize)
   }
   ctx.restore()
 }
@@ -768,16 +842,40 @@ function drawStrip(
     drawPearl(ctx, ox + w - 10 - i * pearlStep, row2Y, 10, view.time, i)
   }
 
-  // On touch portrait, show a gentle subtle swipe-zone hint in the open bottom-left thumb area during level 1.
-  if (view.touch && state.level === 1 && state.stats.cuts < 2 && height - (row2Y + 26) >= 48) {
-    const padX = Math.min(ox + w * 0.34, width - 155)
-    const padY = height - 48
+  // On touch portrait, draw a clean WADDLE-style swipe pad in the bottom-left thumb zone
+  // (safely clear of the bottom-right SURGE button).
+  const padTop = row2Y + 20
+  const padBottom = height - 14
+  const padLeft = Math.max(12, ox)
+  const padRight = width - (width <= 380 ? 128 : 142)
+  const padW = padRight - padLeft
+  const padH = padBottom - padTop
+  if (view.touch && padW >= 120 && padH >= 64) {
+    const cx = padLeft + padW / 2
+    const cy = padTop + padH / 2
+    const alpha = state.level === 1 && state.stats.cuts < 2 ? 0.52 : 0.24
     ctx.save()
+    ctx.globalAlpha = alpha
+    ctx.fillStyle = 'rgba(255, 250, 240, 0.05)'
+    ctx.beginPath()
+    ctx.roundRect(padLeft, padTop, padW, padH, 16)
+    ctx.fill()
+    ctx.setLineDash([6, 6])
+    ctx.strokeStyle = 'rgba(255, 250, 240, 0.34)'
+    ctx.lineWidth = 1.4
+    ctx.stroke()
+    ctx.setLineDash([])
+
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
-    ctx.font = `700 11px ${P.FONT}`
-    ctx.fillStyle = 'rgba(255, 250, 240, 0.38)'
-    ctx.fillText('SWIPE ANYWHERE TO STEER', Math.max(92, padX), padY)
+    ctx.fillStyle = '#fffaf0'
+    ctx.font = `800 11px ${P.FONT}`
+    ctx.fillText('SWIPE', cx, cy)
+    ctx.font = `700 13px ${P.FONT}`
+    ctx.fillText('▲', cx, cy - 22)
+    ctx.fillText('▼', cx, cy + 22)
+    ctx.fillText('◀', cx - 38, cy)
+    ctx.fillText('▶', cx + 38, cy)
     ctx.restore()
   }
 }
@@ -907,5 +1005,92 @@ function drawBanner(ctx: CanvasRenderingContext2D, view: View, cx: number, cy: n
     ctx.fillStyle = '#fffaf0'
     ctx.fillText(banner.sub, cx, titleY + size * 0.62, maxW)
   }
+  ctx.restore()
+}
+
+/** Short storybook summary card shown between reefs with best cut, chain, and next reef teaser. */
+function drawClearCard(
+  ctx: CanvasRenderingContext2D,
+  state: CleaveState,
+  clear: ClearSummary,
+  cx: number,
+  cy: number,
+  boardW: number,
+  biome: P.Biome,
+): void {
+  const cardW = clamp(boardW - 22, 230, 340)
+  const cardH = 178
+  const x0 = cx - cardW / 2
+  const y0 = cy - cardH / 2
+  const rs = state.reefStats
+  const chainStr = rs.bestStreak >= 2
+    ? `×${streakMultiplier(rs.bestStreak).toFixed(2).replace(/0$/, '')}`
+    : '×1'
+  const nextLv = clear.level + 1
+  const nextTeaser = nextLv === 2
+    ? 'NEXT: REEF 2 · SHORE CRABS ARRIVE'
+    : nextLv === 4
+      ? 'NEXT: REEF 4 · TWO JELLYFISH!'
+      : nextLv === 7
+        ? 'NEXT: REEF 7 · THREE JELLYFISH!'
+        : `NEXT: REEF ${nextLv} · ${P.biomeFor(nextLv).name}`
+
+  ctx.save()
+  ctx.fillStyle = 'rgba(11, 30, 44, 0.97)'
+  ctx.beginPath()
+  ctx.roundRect(x0, y0, cardW, cardH, 16)
+  ctx.fill()
+  ctx.strokeStyle = biome.accent
+  ctx.lineWidth = 2.4
+  ctx.stroke()
+
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+
+  // Title
+  const title = clear.perfect ? 'TOTAL CAPTURE!' : `REEF ${clear.level} CLAIMED!`
+  ctx.font = `900 ${Math.round(clamp(cardW * 0.082, 18, 26))}px ${P.FONT}`
+  ctx.fillStyle = biome.accent
+  ctx.fillText(title, cx, y0 + 30, cardW - 24)
+
+  // Percentage + Bonus
+  ctx.font = `700 12px ${P.FONT}`
+  ctx.fillStyle = '#fffaf0'
+  ctx.fillText(`${Math.floor(clear.percent)}% CLAIMED  ·  BONUS +${formatScore(clear.bonus)}`, cx, y0 + 54, cardW - 24)
+
+  // Three compact stat tiles
+  const stats = [
+    { label: 'BEST CUT', value: `${rs.bestCut.toFixed(1)}%` },
+    { label: 'BEST CHAIN', value: chainStr },
+    rs.trapped > 0
+      ? { label: 'CAPTURED', value: String(rs.trapped) }
+      : { label: 'CLEAN CUTS', value: `${rs.cleanCuts}/${rs.cuts}` },
+  ]
+  const gap = 8
+  const tileW = (cardW - 28 - gap * 2) / 3
+  const tileY = y0 + 74
+  const tileH = 54
+  stats.forEach((st, i) => {
+    const tx = x0 + 14 + i * (tileW + gap)
+    ctx.fillStyle = 'rgba(255, 250, 240, 0.08)'
+    ctx.beginPath()
+    ctx.roundRect(tx, tileY, tileW, tileH, 10)
+    ctx.fill()
+    ctx.strokeStyle = 'rgba(255, 250, 240, 0.16)'
+    ctx.lineWidth = 1
+    ctx.stroke()
+
+    ctx.font = `700 9px ${P.FONT}`
+    ctx.fillStyle = 'rgba(255, 250, 240, 0.65)'
+    ctx.fillText(st.label, tx + tileW / 2, tileY + 17, tileW - 6)
+    ctx.font = `900 15px ${P.FONT}`
+    ctx.fillStyle = i === 1 && rs.bestStreak >= 2 ? P.GOLD : '#fffaf0'
+    ctx.fillText(st.value, tx + tileW / 2, tileY + 37, tileW - 6)
+  })
+
+  // Next reef teaser bar
+  ctx.font = `800 11px ${P.FONT}`
+  ctx.fillStyle = P.GOOD_GREEN
+  ctx.fillText(nextTeaser, cx, y0 + cardH - 22, cardW - 24)
   ctx.restore()
 }

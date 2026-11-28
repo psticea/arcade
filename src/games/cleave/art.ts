@@ -13,8 +13,247 @@ function cellHash(x: number, y: number, salt = 0): number {
 }
 
 /**
- * Paint the static water + claimed sandbar + boardwalk layer to an offscreen
- * canvas whenever `state.version` changes.
+ * Paint the illustrated ocean & coastal chart surround behind the board.
+ * Cached offscreen whenever viewport size or reef level changes so desktop
+ * and wide screens sit in a lush nautical world rather than a navy void.
+ */
+export function paintSurround(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  ox: number,
+  oy: number,
+  w: number,
+  biome: P.Biome,
+  level: number,
+): void {
+  // Warm deep sunlit lagoon surround gradient.
+  const bg = ctx.createRadialGradient(
+    width * 0.5, height * 0.32, Math.min(width, height) * 0.1,
+    width * 0.5, height * 0.5, Math.max(width, height) * 0.85,
+  )
+  bg.addColorStop(0, biome.seaOuter)
+  bg.addColorStop(0.55, biome.seaDeep)
+  bg.addColorStop(1, '#081e2c')
+  ctx.fillStyle = bg
+  ctx.fillRect(0, 0, width, height)
+
+  // Dappled surface sun-patches (matching WADDLE's dappled foliage density).
+  for (let i = 0; i < 42; i++) {
+    const px = cellHash(i, level, 31) * width
+    const py = cellHash(i, level, 37) * height
+    const r = 24 + cellHash(i, level, 41) * 58
+    ctx.beginPath()
+    ctx.ellipse(px, py, r * 1.25, r * 0.72, cellHash(i, level, 43) * Math.PI, 0, Math.PI * 2)
+    ctx.fillStyle = cellHash(i, level, 47) > 0.45
+      ? 'rgba(130, 225, 240, 0.055)'
+      : 'rgba(4, 18, 28, 0.09)'
+    ctx.fill()
+  }
+
+  // Sweeping nautical chart wave lines across the surround.
+  ctx.save()
+  ctx.strokeStyle = 'rgba(175, 232, 245, 0.075)'
+  ctx.lineWidth = 1.4
+  for (let y = 36; y < height; y += 44) {
+    ctx.beginPath()
+    for (let x = 0; x <= width; x += 28) {
+      const wy = y + Math.sin(x * 0.022 + y * 0.05) * 6
+      if (x === 0) ctx.moveTo(x, wy)
+      else ctx.lineTo(x, wy)
+    }
+    ctx.stroke()
+  }
+  ctx.restore()
+
+  // On wide viewports (desktop / landscape), populate the left & right flanks with
+  // illustrated sea-chart compass rose, latitude arcs, and distant coral islands!
+  const flankW = ox
+  if (flankW >= 110) {
+    const leftCx = flankW * 0.48
+    const rightCx = ox + w + (width - (ox + w)) * 0.52
+
+    // Subtle sea-chart rhumb lines & concentric arcs.
+    ctx.save()
+    ctx.strokeStyle = 'rgba(244, 220, 158, 0.08)'
+    ctx.lineWidth = 1
+    ctx.beginPath()
+    ctx.arc(leftCx, height * 0.36, Math.min(flankW * 0.42, 130), 0, Math.PI * 2)
+    ctx.arc(leftCx, height * 0.36, Math.min(flankW * 0.28, 86), 0, Math.PI * 2)
+    ctx.stroke()
+
+    // Illustrated compass rose on the left flank (below HUD gauge).
+    const compassR = Math.min(flankW * 0.24, 62)
+    const compassY = Math.max(185, height * 0.36)
+    drawCompassRose(ctx, leftCx, compassY, compassR, biome.accent)
+
+    // Distant warm sand & coral islets tucked organically on left-lower & right flanks.
+    drawDistantAtoll(ctx, leftCx - flankW * 0.08, Math.min(height - 95, height * 0.74), Math.min(flankW * 0.32, 92), biome, level + 1)
+    drawDistantAtoll(ctx, rightCx + flankW * 0.04, Math.max(195, height * 0.32), Math.min(flankW * 0.34, 98), biome, level + 2)
+    if (height >= 540) {
+      drawDistantAtoll(ctx, rightCx - flankW * 0.1, Math.min(height - 105, height * 0.76), Math.min(flankW * 0.24, 68), biome, level + 3)
+    }
+    ctx.restore()
+  }
+
+  // Soft top dusk gradient so the shared HUD score/SURGE bar always stays high-contrast.
+  const topShade = ctx.createLinearGradient(0, 0, 0, Math.min(115, oy + 14))
+  topShade.addColorStop(0, 'rgba(5, 16, 26, 0.62)')
+  topShade.addColorStop(1, 'rgba(5, 16, 26, 0)')
+  ctx.fillStyle = topShade
+  ctx.fillRect(0, 0, width, Math.min(115, oy + 14))
+}
+
+function drawCompassRose(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  r: number,
+  accent: string,
+): void {
+  ctx.save()
+  ctx.translate(cx, cy)
+  ctx.globalAlpha = 0.26
+  // Outer brass ring
+  ctx.beginPath()
+  ctx.arc(0, 0, r * 0.82, 0, Math.PI * 2)
+  ctx.strokeStyle = accent
+  ctx.lineWidth = 1.6
+  ctx.stroke()
+
+  // 8-point star
+  for (let k = 0; k < 8; k++) {
+    const a = (k / 8) * Math.PI * 2 - Math.PI / 2
+    const len = k % 2 === 0 ? r : r * 0.62
+    const wid = k % 2 === 0 ? r * 0.16 : r * 0.1
+    ctx.save()
+    ctx.rotate(a)
+    ctx.beginPath()
+    ctx.moveTo(0, -len)
+    ctx.lineTo(wid, 0)
+    ctx.lineTo(0, 0)
+    ctx.closePath()
+    ctx.fillStyle = k === 0 ? accent : '#f4dc9e'
+    ctx.fill()
+    ctx.beginPath()
+    ctx.moveTo(0, -len)
+    ctx.lineTo(-wid, 0)
+    ctx.lineTo(0, 0)
+    ctx.closePath()
+    ctx.fillStyle = '#c49d56'
+    ctx.fill()
+    ctx.restore()
+  }
+  ctx.beginPath()
+  ctx.arc(0, 0, r * 0.12, 0, Math.PI * 2)
+  ctx.fillStyle = accent
+  ctx.fill()
+  ctx.restore()
+}
+
+function drawDistantAtoll(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  r: number,
+  biome: P.Biome,
+  seed: number,
+): void {
+  ctx.save()
+  ctx.translate(cx, cy)
+  ctx.globalAlpha = 0.58
+
+  // Shallow turquoise shoal ring
+  ctx.beginPath()
+  ctx.ellipse(0, 0, r * 1.18, r * 0.78, (cellHash(seed, 1) - 0.5) * 0.5, 0, Math.PI * 2)
+  ctx.fillStyle = biome.shallow
+  ctx.globalAlpha = 0.22
+  ctx.fill()
+
+  // Warm sand islet
+  ctx.globalAlpha = 0.45
+  ctx.beginPath()
+  ctx.ellipse(0, 0, r * 0.82, r * 0.52, (cellHash(seed, 2) - 0.5) * 0.4, 0, Math.PI * 2)
+  ctx.fillStyle = biome.sand
+  ctx.fill()
+  ctx.strokeStyle = P.INK
+  ctx.lineWidth = 1.6
+  ctx.stroke()
+
+  // Rocky reef ridge + little coral fans on the islet
+  ctx.beginPath()
+  ctx.ellipse(-r * 0.14, -r * 0.04, r * 0.38, r * 0.24, 0.2, 0, Math.PI * 2)
+  ctx.fillStyle = biome.rock
+  ctx.fill()
+
+  drawCoralFan(ctx, -r * 0.2, -r * 0.12, r * 0.26, biome.coralA)
+  drawCoralFan(ctx, r * 0.22, r * 0.06, r * 0.22, biome.coralC)
+  drawCoralFan(ctx, r * 0.02, -r * 0.16, r * 0.18, biome.coralB)
+  ctx.restore()
+}
+
+/** Little storybook inked coral fan (used on rock outcrops and distant atolls). */
+function drawCoralFan(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  size: number,
+  colour: string,
+): void {
+  ctx.save()
+  ctx.translate(x, y)
+  ctx.lineCap = 'round'
+  ctx.lineJoin = 'round'
+  const branches: [number, number, number, number][] = [
+    [0, size * 0.35, -size * 0.52, -size * 0.32],
+    [0, size * 0.35, -size * 0.14, -size * 0.62],
+    [0, size * 0.35, size * 0.24, -size * 0.55],
+    [0, size * 0.35, size * 0.55, -size * 0.2],
+  ]
+  for (const [x0, y0, x1, y1] of branches) {
+    ctx.beginPath()
+    ctx.moveTo(x0, y0)
+    ctx.quadraticCurveTo(x1 * 0.5, y0 - size * 0.25, x1, y1)
+    ctx.strokeStyle = P.INK
+    ctx.lineWidth = Math.max(2.6, size * 0.34)
+    ctx.stroke()
+    ctx.strokeStyle = colour
+    ctx.lineWidth = Math.max(1.5, size * 0.2)
+    ctx.stroke()
+  }
+  ctx.restore()
+}
+
+/** Round brain-coral / sea-anemone cluster atop rocky outcrops. */
+function drawAnemone(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  r: number,
+  colour: string,
+): void {
+  ctx.save()
+  ctx.translate(x, y)
+  ctx.beginPath()
+  ctx.arc(0, 0, r, 0, Math.PI * 2)
+  ctx.fillStyle = colour
+  ctx.fill()
+  ctx.strokeStyle = P.INK
+  ctx.lineWidth = Math.max(1.1, r * 0.22)
+  ctx.stroke()
+  // Bright sunlit petal dots
+  ctx.fillStyle = '#fffaf0'
+  ctx.globalAlpha = 0.72
+  ctx.beginPath()
+  ctx.arc(-r * 0.28, -r * 0.24, r * 0.24, 0, Math.PI * 2)
+  ctx.arc(r * 0.22, -r * 0.08, r * 0.16, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.restore()
+}
+
+/**
+ * Paint the static water + coral rock outcrops + claimed sandbar + boardwalk
+ * layer to an offscreen canvas whenever `state.version` changes.
  */
 export function paintBoard(
   ctx: CanvasRenderingContext2D,
@@ -22,20 +261,72 @@ export function paintBoard(
   cell: number,
   biome: P.Biome,
 ): void {
-  const { grid, edge } = state
+  const { grid, edge, rock } = state
   const w = COLS * cell
   const h = ROWS * cell
 
-  // 1. Sunlit open ocean depth gradient + subtle nautical chart dots.
-  const sea = ctx.createRadialGradient(w * 0.45, h * 0.35, cell * 2, w * 0.5, h * 0.5, Math.max(w, h) * 0.78)
+  // 1. Sunlit open ocean bathymetry gradient.
+  const sea = ctx.createRadialGradient(w * 0.42, h * 0.32, cell * 2, w * 0.5, h * 0.5, Math.max(w, h) * 0.78)
   sea.addColorStop(0, biome.seaInner)
-  sea.addColorStop(1, biome.seaOuter)
+  sea.addColorStop(0.75, biome.seaOuter)
+  sea.addColorStop(1, biome.seaDeep)
   ctx.fillStyle = sea
   ctx.fillRect(0, 0, w, h)
 
-  // Subtle sea-chart depth ripples and navigation grid dots.
+  // Soft diagonal sunlit water shafts streaming from upper-left.
   ctx.save()
-  ctx.strokeStyle = 'rgba(180, 238, 255, 0.08)'
+  ctx.globalCompositeOperation = 'lighter'
+  for (let i = 0; i < 4; i++) {
+    const rx = w * (0.08 + i * 0.24)
+    const beam = ctx.createLinearGradient(rx, 0, rx + w * 0.28, h * 0.65)
+    beam.addColorStop(0, 'rgba(170, 240, 255, 0.075)')
+    beam.addColorStop(1, 'rgba(170, 240, 255, 0)')
+    ctx.fillStyle = beam
+    ctx.beginPath()
+    ctx.moveTo(rx, 0)
+    ctx.lineTo(rx + w * 0.14, 0)
+    ctx.lineTo(rx + w * 0.34, h * 0.72)
+    ctx.lineTo(rx + w * 0.18, h * 0.72)
+    ctx.closePath()
+    ctx.fill()
+  }
+  ctx.restore()
+
+  // Soft deep underwater seabed shadows & kelp fronds (gentle depth, never blotchy).
+  ctx.save()
+  for (let i = 0; i < 10; i++) {
+    const gx = 4 + cellHash(i, state.level, 71) * (COLS - 8)
+    const gy = 4 + cellHash(i, state.level, 73) * (ROWS - 8)
+    const cx = gx * cell
+    const cy = gy * cell
+    const rad = cell * (1.3 + cellHash(i, state.level, 79) * 1.4)
+    ctx.fillStyle = biome.seaDeep
+    ctx.globalAlpha = 0.16
+    ctx.beginPath()
+    ctx.ellipse(cx, cy, rad * 1.2, rad * 0.8, cellHash(i, state.level, 83) * Math.PI, 0, Math.PI * 2)
+    ctx.fill()
+
+    // Subtle deep kelp blades growing from the seabed shadows.
+    ctx.strokeStyle = biome.kelp
+    ctx.globalAlpha = 0.42
+    ctx.lineWidth = Math.max(1.4, cell * 0.18)
+    ctx.lineCap = 'round'
+    for (let b = -1; b <= 1; b++) {
+      ctx.beginPath()
+      ctx.moveTo(cx + b * cell * 0.4, cy + rad * 0.3)
+      ctx.quadraticCurveTo(
+        cx + b * cell * 0.75 + cell * 0.3,
+        cy - rad * 0.2,
+        cx + b * cell * 0.5,
+        cy - rad * 0.85,
+      )
+      ctx.stroke()
+    }
+  }
+
+  // Subtle sea-chart wave lines & navigation dots in open water.
+  ctx.strokeStyle = 'rgba(185, 242, 255, 0.09)'
+  ctx.globalAlpha = 1
   ctx.lineWidth = Math.max(1, cell * 0.12)
   for (let y = 3; y < ROWS - 2; y += 5) {
     ctx.beginPath()
@@ -47,7 +338,7 @@ export function paintBoard(
     }
     ctx.stroke()
   }
-  ctx.fillStyle = 'rgba(215, 245, 255, 0.12)'
+  ctx.fillStyle = 'rgba(215, 245, 255, 0.11)'
   for (let y = 2; y < ROWS - 1; y += 3) {
     for (let x = 2; x < COLS - 1; x += 3) {
       if (grid[index(x, y)] === CLAIMED) continue
@@ -58,49 +349,68 @@ export function paintBoard(
   }
   ctx.restore()
 
-  // 2. Build horizontal runs path for claimed sandbar.
-  const runs = new Path2D()
+  // 2. Separate Path2D runs for player-claimed warm sand vs pre-claimed coral rock outcrops!
+  const sandRuns = new Path2D()
+  const rockRuns = new Path2D()
   for (let y = 0; y < ROWS; y++) {
-    let start = -1
+    let sStart = -1
+    let rStart = -1
     for (let x = 0; x <= COLS; x++) {
-      const claimed = x < COLS && grid[index(x, y)] === CLAIMED
-      if (claimed && start < 0) start = x
-      if (!claimed && start >= 0) {
-        runs.rect(start * cell, y * cell, (x - start) * cell + 0.4, cell + 0.4)
-        start = -1
+      const c = x < COLS ? index(x, y) : -1
+      const isRock = c >= 0 && grid[c] === CLAIMED && rock[c] === 1
+      const isSand = c >= 0 && grid[c] === CLAIMED && rock[c] === 0
+
+      if (isSand && sStart < 0) sStart = x
+      if (!isSand && sStart >= 0) {
+        sandRuns.rect(sStart * cell, y * cell, (x - sStart) * cell + 0.4, cell + 0.4)
+        sStart = -1
+      }
+      if (isRock && rStart < 0) rStart = x
+      if (!isRock && rStart >= 0) {
+        rockRuns.rect(rStart * cell, y * cell, (x - rStart) * cell + 0.4, cell + 0.4)
+        rStart = -1
       }
     }
   }
 
-  // Build coastline segments once for shallow surf halo, foam, and dark ink border.
+  // Build coastline segments (land meeting water) AND rock-vs-sand seam segments.
   const coastPath = new Path2D()
+  const rockEdgePath = new Path2D()
   for (let y = 0; y < ROWS; y++) {
     for (let x = 0; x < COLS; x++) {
-      if (grid[index(x, y)] !== CLAIMED) continue
+      const c = index(x, y)
+      if (grid[c] !== CLAIMED) continue
       const px = x * cell
       const py = y * cell
       if (x > 0 && grid[index(x - 1, y)] !== CLAIMED) { coastPath.moveTo(px, py); coastPath.lineTo(px, py + cell) }
       if (x < COLS - 1 && grid[index(x + 1, y)] !== CLAIMED) { coastPath.moveTo(px + cell, py); coastPath.lineTo(px + cell, py + cell) }
       if (y > 0 && grid[index(x, y - 1)] !== CLAIMED) { coastPath.moveTo(px, py); coastPath.lineTo(px + cell, py) }
       if (y < ROWS - 1 && grid[index(x, y + 1)] !== CLAIMED) { coastPath.moveTo(px, py + cell); coastPath.lineTo(px + cell, py + cell) }
+
+      if (rock[c] === 1) {
+        if (x > 0 && rock[index(x - 1, y)] === 0) { rockEdgePath.moveTo(px, py); rockEdgePath.lineTo(px, py + cell) }
+        if (x < COLS - 1 && rock[index(x + 1, y)] === 0) { rockEdgePath.moveTo(px + cell, py); rockEdgePath.lineTo(px + cell, py + cell) }
+        if (y > 0 && rock[index(x, y - 1)] === 0) { rockEdgePath.moveTo(px, py); rockEdgePath.lineTo(px + cell, py) }
+        if (y < ROWS - 1 && rock[index(x, y + 1)] === 0) { rockEdgePath.moveTo(px, py + cell); rockEdgePath.lineTo(px + cell, py + cell) }
+      }
     }
   }
 
-  // 3. Shallow turquoise surf band glowing just outside the coast in the water.
+  // 3. Shallow turquoise surf band glowing just outside every coastline in the water.
   ctx.save()
   ctx.strokeStyle = biome.shallow
-  ctx.globalAlpha = 0.42
-  ctx.lineWidth = Math.max(4, cell * 1.1)
+  ctx.globalAlpha = 0.46
+  ctx.lineWidth = Math.max(4.5, cell * 1.2)
   ctx.lineJoin = 'round'
   ctx.lineCap = 'round'
   ctx.stroke(coastPath)
   ctx.restore()
 
-  // 4. Warm sunlit sandbar fill + clipped contour bands + storybook beach details.
+  // 4. Warm sunlit sandbar fill + beach contours + shells/starfish + seafoam + boardwalks.
   ctx.save()
   ctx.fillStyle = biome.sand
-  ctx.fill(runs)
-  ctx.clip(runs)
+  ctx.fill(sandRuns)
+  ctx.clip(sandRuns)
 
   // Soft diagonal warm sand ripples.
   ctx.strokeStyle = biome.sandAccent
@@ -119,13 +429,12 @@ export function paintBoard(
   for (let y = 1; y < ROWS - 1; y++) {
     for (let x = 1; x < COLS - 1; x++) {
       const c = index(x, y)
-      if (grid[c] !== CLAIMED || edge[c] === 1 || isCoast(grid, c)) continue
+      if (grid[c] !== CLAIMED || rock[c] === 1 || edge[c] === 1 || isCoast(grid, c)) continue
       const r = cellHash(x, y, state.level)
-      if (r < 0.014) {
-        // Tiny warm-coral five-point starfish resting on the sand.
+      if (r < 0.018) {
         const px = (x + 0.5) * cell
         const py = (y + 0.5) * cell
-        const rad = cell * 0.42
+        const rad = cell * 0.44
         const rot = cellHash(x, y, 6) * Math.PI * 2
         ctx.save()
         ctx.translate(px, py)
@@ -138,16 +447,16 @@ export function paintBoard(
           else ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr)
         }
         ctx.closePath()
-        ctx.fillStyle = '#e87a5d'
-        ctx.globalAlpha = 0.65
+        ctx.fillStyle = biome.coralA
+        ctx.globalAlpha = 0.72
         ctx.fill()
         ctx.restore()
-      } else if (r < 0.095) {
+      } else if (r < 0.1) {
         const px = (x + 0.25 + cellHash(x, y, 2) * 0.5) * cell
         const py = (y + 0.25 + cellHash(x, y, 3) * 0.5) * cell
         const rad = cell * (0.14 + cellHash(x, y, 4) * 0.14)
-        ctx.fillStyle = r < 0.05 ? biome.sandDetail : biome.foam
-        ctx.globalAlpha = r < 0.05 ? 0.55 : 0.68
+        ctx.fillStyle = r < 0.055 ? biome.sandDetail : biome.foam
+        ctx.globalAlpha = r < 0.055 ? 0.55 : 0.72
         ctx.beginPath()
         ctx.ellipse(px, py, rad * 1.2, rad * 0.85, cellHash(x, y, 5) * Math.PI, 0, Math.PI * 2)
         ctx.fill()
@@ -155,21 +464,21 @@ export function paintBoard(
     }
   }
 
-  // Creamy seafoam rim along the inside of the shoreline.
+  // Creamy seafoam rim along the inside of the sandy shoreline.
   ctx.strokeStyle = biome.foam
-  ctx.globalAlpha = 0.9
+  ctx.globalAlpha = 0.92
   ctx.lineWidth = Math.max(2, cell * 0.42)
   ctx.lineJoin = 'round'
   ctx.lineCap = 'round'
   ctx.stroke(coastPath)
 
-  // 5. Wooden boardwalks along buried walkable trails (`edge` cells inland).
+  // Wooden boardwalks along buried walkable trails (`edge` cells inland).
   const railW = Math.max(2.6, cell * 0.52)
   const railPath = new Path2D()
   for (let y = 0; y < ROWS; y++) {
     for (let x = 0; x < COLS; x++) {
       const c = index(x, y)
-      if (!edge[c] || isCoast(grid, c)) continue
+      if (!edge[c] || rock[c] === 1 || isCoast(grid, c)) continue
       const cx = (x + 0.5) * cell
       const cy = (y + 0.5) * cell
       if (x < COLS - 1 && edge[c + 1]) { railPath.moveTo(cx, cy); railPath.lineTo(cx + cell, cy) }
@@ -186,26 +495,91 @@ export function paintBoard(
   ctx.strokeStyle = P.BOARDWALK
   ctx.lineWidth = railW
   ctx.stroke(railPath)
-  // Cross-plank dashes for boardwalk texture.
   ctx.setLineDash([Math.max(1.5, cell * 0.18), Math.max(2.5, cell * 0.34)])
   ctx.strokeStyle = 'rgba(72, 42, 18, 0.45)'
   ctx.lineWidth = railW * 0.85
   ctx.stroke(railPath)
   ctx.setLineDash([])
-
   ctx.restore()
 
-  // 6. Crisp storybook dark-ink coastline on top of everything.
+  // 5. Pre-claimed Coral Rock Outcrops: layered coastal stone, tidepool puddles, and inked coral gardens!
+  ctx.save()
+  ctx.fillStyle = biome.rock
+  ctx.fill(rockRuns)
+  ctx.clip(rockRuns)
+
+  // Sunlit stone ridge bevel + darker underside rock shading.
+  ctx.strokeStyle = biome.rockShade
+  ctx.lineWidth = Math.max(3, cell * 0.72)
+  ctx.lineJoin = 'round'
+  ctx.stroke(rockEdgePath)
+
+  // Layered stone speckles & little turquoise tidepool puddles inside the rock.
+  for (let y = 1; y < ROWS - 1; y++) {
+    for (let x = 1; x < COLS - 1; x++) {
+      const c = index(x, y)
+      if (rock[c] !== 1) continue
+      const r = cellHash(x, y, state.level + 19)
+      const px = (x + 0.5) * cell
+      const py = (y + 0.5) * cell
+      if (r < 0.28) {
+        // Sunlit warm rock facet highlight
+        ctx.fillStyle = biome.rockLight
+        ctx.globalAlpha = 0.65
+        ctx.beginPath()
+        ctx.ellipse(px - cell * 0.1, py - cell * 0.1, cell * 0.58, cell * 0.4, r * Math.PI, 0, Math.PI * 2)
+        ctx.fill()
+      } else if (r < 0.4 && !isCoast(grid, c)) {
+        // Tiny sparkling tidepool nested in the reef rock!
+        ctx.globalAlpha = 0.8
+        ctx.fillStyle = biome.shallow
+        ctx.beginPath()
+        ctx.ellipse(px, py, cell * 0.52, cell * 0.36, r * 3, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.strokeStyle = P.INK
+        ctx.lineWidth = Math.max(0.8, cell * 0.09)
+        ctx.stroke()
+      }
+    }
+  }
+  ctx.globalAlpha = 1
+  ctx.restore()
+
+  // Crisp ink border around rock outcrops and the whole coastline.
   ctx.save()
   ctx.strokeStyle = P.INK
-  ctx.lineWidth = Math.max(1.6, cell * 0.18)
+  ctx.lineWidth = Math.max(1.7, cell * 0.19)
   ctx.lineJoin = 'round'
   ctx.lineCap = 'round'
+  ctx.stroke(rockEdgePath)
   ctx.stroke(coastPath)
   ctx.restore()
+
+  // Vibrant storybook coral fans & sea anemones perched atop the rocky outcrops!
+  for (let y = 1; y < ROWS - 1; y++) {
+    for (let x = 1; x < COLS - 1; x++) {
+      const c = index(x, y)
+      if (rock[c] !== 1) continue
+      // Space flora cleanly using a 2×2 grid cadence so coral clusters never mash together.
+      if ((x + y) % 2 !== 0) continue
+      const r = cellHash(x, y, state.level + 97)
+      const px = (x + 0.5) * cell
+      const py = (y + 0.5) * cell
+      if (r < 0.24) {
+        const col = r < 0.09 ? biome.coralA : r < 0.17 ? biome.coralB : biome.coralC
+        drawCoralFan(ctx, px, py, cell * 0.85, col)
+      } else if (r < 0.42) {
+        const col = r < 0.33 ? biome.coralB : biome.coralA
+        drawAnemone(ctx, px, py, cell * 0.42, col)
+      }
+    }
+  }
 }
 
-/** Sunlit underwater caustic ribbons (skipped when reduced motion is enabled). */
+/**
+ * Animated open-water sea life: gentle sunlit caustic ribbons, tiny schools of
+ * silver-aqua minnows gliding deep in open water, and softly rising micro-bubbles.
+ */
 export function drawCaustics(
   ctx: CanvasRenderingContext2D,
   state: CleaveState,
@@ -213,14 +587,74 @@ export function drawCaustics(
   time: number,
   reducedMotion: boolean,
 ): void {
-  if (reducedMotion) return
   const w = COLS * cell
   const h = ROWS * cell
+
+  // 1. Tiny schools of translucent minnows swimming lazily beneath the surface (open water only!).
   ctx.save()
-  ctx.strokeStyle = 'rgba(205, 248, 255, 0.08)'
+  for (let s = 0; s < 3; s++) {
+    const t = (reducedMotion ? 0 : time * (0.28 + s * 0.06)) + s * 2.3
+    const cx = COLS * (0.28 + s * 0.22) + Math.sin(t * 0.9 + s) * 7.5
+    const cy = ROWS * (0.26 + s * 0.24) + Math.cos(t * 0.65 + s * 1.4) * 9.5
+    const vx = Math.cos(t * 0.9 + s) * 7.5 * 0.9
+    const vy = -Math.sin(t * 0.65 + s * 1.4) * 9.5 * 0.65
+    const heading = Math.atan2(vy, vx)
+
+    for (let f = 0; f < 3; f++) {
+      const fx = cx + Math.cos(heading + 2.4 * (f - 1)) * (f === 0 ? 0 : 1.15)
+      const fy = cy + Math.sin(heading + 2.4 * (f - 1)) * (f === 0 ? 0 : 1.15)
+      const gx = Math.floor(fx)
+      const gy = Math.floor(fy)
+      if (gx < 1 || gx >= COLS - 1 || gy < 1 || gy >= ROWS - 1) continue
+      if (state.grid[index(gx, gy)] === CLAIMED) continue
+
+      ctx.save()
+      ctx.translate(fx * cell, fy * cell)
+      ctx.rotate(heading)
+      ctx.globalAlpha = 0.28
+      ctx.fillStyle = '#c8f5ff'
+      const len = cell * 0.55
+      ctx.beginPath()
+      ctx.ellipse(0, 0, len, len * 0.36, 0, 0, Math.PI * 2)
+      ctx.fill()
+      // Little wagging tail fin
+      const wag = reducedMotion ? 0 : Math.sin(time * 14 + f * 2 + s) * len * 0.25
+      ctx.beginPath()
+      ctx.moveTo(-len * 0.85, 0)
+      ctx.lineTo(-len * 1.45, -len * 0.38 + wag)
+      ctx.lineTo(-len * 1.45, len * 0.38 + wag)
+      ctx.closePath()
+      ctx.fill()
+      ctx.restore()
+    }
+  }
+
+  // 2. Soft micro-bubbles rising lazily in open water.
+  if (!reducedMotion) {
+    ctx.strokeStyle = 'rgba(220, 250, 255, 0.24)'
+    ctx.lineWidth = Math.max(0.8, cell * 0.08)
+    for (let b = 0; b < 8; b++) {
+      const bx = 2.5 + cellHash(b, state.level, 131) * (COLS - 5)
+      const cycle = (time * (0.14 + (b % 3) * 0.04) + cellHash(b, state.level, 137)) % 1
+      const by = (ROWS - 3) - cycle * (ROWS - 6)
+      const gx = clamp(Math.floor(bx), 0, COLS - 1)
+      const gy = clamp(Math.floor(by), 0, ROWS - 1)
+      if (state.grid[index(gx, gy)] === CLAIMED) continue
+      const r = cell * (0.16 + (b % 3) * 0.06)
+      ctx.globalAlpha = Math.sin(cycle * Math.PI) * 0.45
+      ctx.beginPath()
+      ctx.arc((bx + Math.sin(time * 2 + b) * 0.35) * cell, by * cell, r, 0, Math.PI * 2)
+      ctx.stroke()
+    }
+  }
+  ctx.restore()
+
+  // 3. Sunlit underwater caustic ribbons (skipped under reduced motion).
+  if (reducedMotion) return
+  ctx.save()
+  ctx.strokeStyle = 'rgba(205, 248, 255, 0.09)'
   ctx.lineWidth = Math.max(1.2, cell * 0.18)
   ctx.lineCap = 'round'
-  // Clip to open water via subtle shimmer arcs across the board, kept very light.
   const bands = 6
   for (let i = 0; i < bands; i++) {
     const baseY = ((i + 0.5) / bands) * h
