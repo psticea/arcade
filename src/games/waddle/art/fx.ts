@@ -125,27 +125,64 @@ export function drawParticles(ctx: CanvasRenderingContext2D, list: readonly Part
 export interface Popup { x: number; y: number; text: string; colour: string; size: number; age: number; life: number; drift?: number }
 export interface Banner { title: string; sub: string; colour: string; age: number; life: number }
 
-export function drawPopups(ctx: CanvasRenderingContext2D, popups: readonly Popup[], T: number, boardW = Infinity): void {
+export function drawPopups(
+  ctx: CanvasRenderingContext2D, popups: readonly Popup[], T: number, boardW = Infinity, boardH = Infinity,
+): void {
+  if (popups.length === 0) return
   ctx.save()
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
   ctx.lineJoin = 'round'
-  for (const p of popups) {
+
+  const edgePad = Math.max(10, T * 0.3)
+  interface Placed { x: number; y: number; halfW: number; halfH: number; size: number; alpha: number; p: Popup }
+  const placed: Placed[] = []
+
+  // Place newest popups first so primary callouts keep their natural spot and older ones stack cleanly out of the way.
+  for (let i = popups.length - 1; i >= 0; i--) {
+    const p = popups[i]
+    if (!p) continue
     const t = p.age / p.life
     const pop = t < 0.12 ? 0.6 + (t / 0.12) * 0.55 : 1.15 - Math.min(0.15, (t - 0.12) * 0.5)
     const size = Math.round(clamp(T * 0.4, 13, 26) * p.size * pop)
     ctx.font = `800 ${size}px ${P.FONT}`
-    ctx.globalAlpha = t > 0.7 ? 1 - (t - 0.7) / 0.3 : 1
-    // Keep every popup on the board: never up into the HUD, never off a side.
-    const half = ctx.measureText(p.text).width / 2 + 4
-    const x = Number.isFinite(boardW) ? clamp(p.x * T, half, Math.max(half, boardW - half)) : p.x * T
+    const alpha = t > 0.7 ? 1 - (t - 0.7) / 0.3 : 1
+    const halfW = ctx.measureText(p.text).width / 2 + 4
+    const halfH = size * 0.62
+    const minX = halfW + edgePad
+    const maxX = Math.max(minX, boardW - halfW - edgePad)
+    const x = Number.isFinite(boardW) ? clamp(p.x * T, minX, maxX) : p.x * T
     const drift = p.drift ?? -0.8
-    const y = Math.max(size * 0.7, p.y * T + t * T * drift)
-    ctx.lineWidth = Math.max(3, size * 0.22)
+    const minY = halfH + 6
+    const maxY = Number.isFinite(boardH) ? Math.max(minY, boardH - halfH - 6) : Infinity
+    let y = clamp(p.y * T + t * T * drift, minY, maxY)
+
+    // Stack vertically away from any overlapping popup so labels never collide.
+    const pushDown = drift > 0 || y < T * 2.2
+    for (let pass = 0; pass < 4; pass++) {
+      let moved = false
+      for (const other of placed) {
+        if (Math.abs(x - other.x) < halfW + other.halfW + 6 && Math.abs(y - other.y) < halfH + other.halfH + 4) {
+          const stepY = halfH + other.halfH + 6
+          y = clamp(pushDown ? other.y + stepY : other.y - stepY, minY, maxY)
+          moved = true
+        }
+      }
+      if (!moved) break
+    }
+    placed.push({ x, y, halfW, halfH, size, alpha, p })
+  }
+
+  for (let i = placed.length - 1; i >= 0; i--) {
+    const item = placed[i]
+    if (!item) continue
+    ctx.font = `800 ${item.size}px ${P.FONT}`
+    ctx.globalAlpha = item.alpha
+    ctx.lineWidth = Math.max(3, item.size * 0.22)
     ctx.strokeStyle = P.INK
-    ctx.strokeText(p.text, x, y)
-    ctx.fillStyle = p.colour
-    ctx.fillText(p.text, x, y)
+    ctx.strokeText(item.p.text, item.x, item.y)
+    ctx.fillStyle = item.p.colour
+    ctx.fillText(item.p.text, item.x, item.y)
   }
   ctx.restore()
 }

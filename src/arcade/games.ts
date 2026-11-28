@@ -99,8 +99,8 @@ export const GAMES: GameDefinition[] = [
       goal: 'Land on a nest and that duckling joins the line behind you. Lead the line into the pond. All five home clears the level.',
       ends: 'Traffic or open water gets Mama: she loses a life and the line runs home. If a duckling is hit, it and everyone behind it run back to their nests, but Mama keeps her life. Three lives; more at 25,000 and each time your score doubles.',
       scoring: [
-        'A family that reaches the pond together pays its size squared: 500 × 1, 4, 9, 16 or 25.',
-        'Clearing the level pays a bonus that ticks down from 10,000; each break in the line takes 1,500 off it.',
+        'A family that reaches the pond together pays its size squared: 650 × 1, 4, 9, 16 or 25.',
+        'Clearing the level pays a bonus that ticks down from 9,000; each break in the line takes 1,750 off it.',
         'Everything is multiplied by the level number.',
       ],
       controls: [

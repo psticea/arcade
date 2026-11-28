@@ -1,12 +1,12 @@
 import {
   COLS, NEST_COLS, NEST_ROW, POND_ROW, ROWS, RING,
   diveStage, duckPosition, flapTarget, hopperPosition, isRoad,
-  type Hopper, type Lane, type WaddleState,
+  type Hopper, type Lane, type LevelTheme, type WaddleState,
 } from './simulation.ts'
 import type { Juice } from '../../lib/juice.ts'
 import { clamp } from '../../lib/math.ts'
 import * as P from './art/palette.ts'
-import { drawFrame, drawWater, paintScenery, paintVeil, type Layout } from './art/scenery.ts'
+import { drawFrame, drawWater, paintScenery, paintVeil, themeBackdropBottom, type Layout } from './art/scenery.ts'
 import { bubble, drawCar, drawLog, drawTruck, drawTurtles, ink } from './art/traffic.ts'
 import { drawDuckling, drawHeart, drawMama, drawNest, type Facing, type MamaMood } from './art/family.ts'
 import {
@@ -149,10 +149,10 @@ export function render(
   const sy = juice.shakeY
 
   if (sx !== 0 || sy !== 0) {
-    ctx.fillStyle = P.BACKDROP_BOTTOM
+    ctx.fillStyle = themeBackdropBottom(state.theme)
     ctx.fillRect(0, 0, width, height)
   }
-  cacheScenery(view, layout, width, height, state.level)
+  cacheScenery(view, layout, width, height, state.level, state.theme)
   if (view.scenery) ctx.drawImage(view.scenery, sx, sy, width, height)
 
   ctx.save()
@@ -183,7 +183,7 @@ export function render(
   ctx.translate(ox + sx, oy + sy)
   drawFrame(ctx, layout)
   drawParticles(ctx, view.particles, T)
-  drawPopups(ctx, view.popups, T, w)
+  drawPopups(ctx, view.popups, T, w, h)
   ctx.restore()
 
   drawStrip(ctx, state, view, layout)
@@ -258,10 +258,10 @@ function drawVeil(ctx: CanvasRenderingContext2D, view: View, layout: Layout, sx:
   }
 }
 
-/** Static scenery and the edge veil, repainted only when the canvas size or level changes. */
-function cacheScenery(view: View, layout: Layout, width: number, height: number, level = 1): void {
+/** Static scenery and the edge veil, repainted only when the canvas size, level, or theme changes. */
+function cacheScenery(view: View, layout: Layout, width: number, height: number, level = 1, theme: LevelTheme = 'park'): void {
   const dpr = typeof window === 'undefined' ? 1 : Math.min(window.devicePixelRatio || 1, 3)
-  const key = `${width}x${height}@${dpr}:${layout.tile.toFixed(2)}:L${level}`
+  const key = `${width}x${height}@${dpr}:${layout.tile.toFixed(2)}:L${level}:${theme}`
   if (view.scenery && view.veil && view.sceneryKey === key) return
   view.sceneryKey = key
   const paint = (canvas: HTMLCanvasElement, fn: (c: CanvasRenderingContext2D) => void) => {
@@ -274,8 +274,8 @@ function cacheScenery(view: View, layout: Layout, width: number, height: number,
   }
   view.scenery ??= document.createElement('canvas')
   view.veil ??= document.createElement('canvas')
-  paint(view.scenery, (c) => paintScenery(c, layout, width, height, level))
-  paint(view.veil, (c) => paintVeil(c, layout, width, height))
+  paint(view.scenery, (c) => paintScenery(c, layout, width, height, level, theme))
+  paint(view.veil, (c) => paintVeil(c, layout, width, height, theme))
 }
 
 /* ------------------------------------------------------------------ lanes */

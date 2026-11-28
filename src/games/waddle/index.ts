@@ -192,6 +192,8 @@ const waddle: GameModule = {
           const n = p.family
           view.joy = 0.45
           phrase([1500, 1680].map((f) => ({ frequency: f + n * 180, endFrequency: f + 600 + n * 180, duration: 0.07, waveform: 'sine' as const, volume: 0.18 })), 0.07)
+          // Replace any still-fresh nest pickup popup so "LINE OF 2 ×4" never piles up against "+100".
+          if (n >= 2) view.popups = view.popups.filter((pop) => pop.y > 2.2)
           addPopup(view, p.x + 0.5, p.y + 1.45, n >= 2 ? `LINE OF ${n} ×${n * n}` : `+${formatScore(100 * state.level)}`, n >= 3 ? P.GOLD : '#ffffff', n >= 2 ? 0.9 : 0.75, 0.35)
           burst(view.particles, 'spark', p.x + 0.5, p.y + 0.5, { count: 8, speed: [1, 2.4], life: [0.3, 0.6], size: [0.06, 0.1], colours: [P.GOLD, '#ffffff'] })
         }
@@ -206,9 +208,12 @@ const waddle: GameModule = {
         for (const l of lost) {
           addRunaway(view, l.nest, l.x, l.y)
           if (!l.hit) continue
-          addPopup(view, l.x + 0.5, l.y, lost.length > 1 ? `PEEP! −${lost.length}` : 'PEEP!', P.CORAL, 0.75 + lost.length * 0.08)
+          // Float the break callouts away from Mama's surviving line so they never cover a "!" warning.
+          const awayDown = state.duck.y < l.y
+          const drift = awayDown ? 0.35 : -0.75
+          addPopup(view, l.x + 0.5, l.y + (awayDown ? 0.15 : -0.15), lost.length > 1 ? `PEEP! −${lost.length}` : 'PEEP!', P.CORAL, 0.75 + lost.length * 0.08, drift)
           const deducted = Math.min(bonusBefore, POINTS.clearBreakPenalty * state.level)
-          if (deducted > 0) addPopup(view, l.x + 0.5, l.y - 0.7, `BONUS −${formatScore(deducted)}`, '#ffffff', 0.75)
+          if (deducted > 0) addPopup(view, l.x + 0.5, l.y + (awayDown ? 0.9 : -0.9), `BONUS −${formatScore(deducted)}`, '#ffffff', 0.75, drift)
           audio.play({ frequency: 1900, endFrequency: 900, duration: 0.18, waveform: 'sine', volume: 0.2 })
           if (l.cause === 'car') audio.play({ frequency: 520, duration: 0.09, waveform: 'square', volume: 0.12 })
           burst(view.particles, l.cause === 'car' ? 'feather' : 'drop', l.x + 0.5, l.y + 0.5, {

@@ -127,16 +127,18 @@ describe('WADDLE board', () => {
     expect(state.duck.x).toBe(MID - 1)
   })
 
-  it('levels 5+ rotate distinct park themes with alternating lane directions', () => {
+  it('levels 5+ rotate distinct park themes, hold express until level 8, and slow speed growth after level 5', () => {
+    expect(levelParams(6).speed - levelParams(5).speed).toBeLessThan(levelParams(5).speed - levelParams(4).speed)
     const seen = new Set<string>()
-    for (let seed = 0; seed < 12; seed++) {
+    for (let seed = 0; seed < 16; seed++) {
       const rng = createRng(seed)
       const state = createState(rng)
       let prev = state.theme
-      for (let level = 5; level <= 8; level++) {
+      for (let level = 5; level <= 9; level++) {
         state.level = level
         setupLevel(state, rng)
         expect(state.theme).not.toBe('park')
+        if (level < 8) expect(state.theme).not.toBe('express')
         if (level > 5) expect(state.theme).not.toBe(prev)
         prev = state.theme
         seen.add(state.theme)
@@ -194,6 +196,26 @@ describe('WADDLE feedback', () => {
     expect(recommendedLineSize(clean)).toBe(3)
     expect(buildSummary(clean)).toMatch(/line of 3/i)
   })
+
+  it('coaches on the most common cause of death and mentions lives lost on zero-break runs', () => {
+    const state = playing()
+    clearLanes(state)
+    state.stats.delivered = 6
+    state.stats.biggestFamily = 3
+    state.stats.breaks = 0
+    // Lose 2 lives to cars, then final 3rd life to the river.
+    parkCar(state, POND_ROW - 1, MID)
+    hop(state, UP)
+    run(state, BUMP_TIME + 0.05)
+    hop(state, UP)
+    run(state, BUMP_TIME + 0.05)
+    place(state, MID, MEDIAN_ROW)
+    hop(state, UP)
+    const summary = buildSummary(state)
+    expect(summary).toMatch(/3 lives/i)
+    expect(summary).toMatch(/traffic|first road lane/i)
+    expect(summary).not.toMatch(/^(Steady|Strong) run/i)
+  })
 })
 
 describe('WADDLE hopping', () => {
@@ -227,13 +249,21 @@ describe('WADDLE hopping', () => {
     expect(state.duck.x).toBe(MID + 1)
   })
 
-  it('a press during the ready beat is kept for the first hop', () => {
+  it('a press or FLAP during the ready beat is kept for the first move', () => {
     const state = createState(createRng(1))
     clearLanes(state)
     expect(state.phase).toBe('ready')
     step(state, { dx: 0, dy: 0, turn: UP }, DT, createRng(1))
     run(state, 2)
     expect(state.duck.y).toBe(POND_ROW - 1)
+
+    const flapped = createState(createRng(1))
+    clearLanes(flapped)
+    expect(flapped.phase).toBe('ready')
+    step(flapped, { dx: 0, dy: 0, flap: true }, DT, createRng(1))
+    run(flapped, 2)
+    expect(flapped.duck.y).toBe(POND_ROW - 2)
+    expect(flapped.stats.flaps).toBe(1)
   })
 
   it('a flap covers two squares and recharges', () => {
@@ -722,5 +752,63 @@ describe('WADDLE playability', () => {
     expect(rusherReachedMedian).toBeGreaterThanOrEqual(4)
     expect(total(three, 'score')).toBeGreaterThan(randomTotal * 5 + 5000)
     expect(total(three, 'score')).toBeGreaterThan(rusherTotal * 5 + 5000)
+  })
+
+  it('at human reaction delay (250 ms), a line of 3 clearly outscores playing 1 at a time', () => {
+    const delay = 15 // 250 ms at 60 Hz
+    const playDelayed = (seed: number, family: number) => {
+      const rng = createRng(seed)
+      const state = createState(rng)
+      let fetching = true
+      let cooldown = 0
+      const pending: { at: number; dir: Dir }[] = []
+      for (let i = 0; i < 240 / BOT_DT && state.phase !== 'over'; i++) {
+        const waiting = state.nests.map((s, n) => (s === 'waiting' ? n : -1)).filter((n) => n >= 0)
+        if (fetching && (state.line.length >= family || waiting.length === 0)) fetching = false
+        if (!fetching && state.line.length === 0 && state.trip === 0 && waiting.length > 0) fetching = true
+        if (state.phase === 'play' && state.duck.hop >= 1 && cooldown <= 0 && pending.length === 0) {
+          const d = state.duck
+          const inland = (x: number) => Math.max(2, Math.min(COLS - 3, x))
+          let tx = inland(Math.round(d.x))
+          let ty = POND_ROW
+          if (fetching && waiting.length > 0) {
+            ty = NEST_ROW
+            const nest = waiting.map((n) => NEST_COLS[n] ?? 0).sort((a, b) => Math.abs(a - d.x) - Math.abs(b - d.x))[0] ?? tx
+            tx = d.y === NEST_ROW ? nest : inland(nest)
+          }
+          let best: Dir | null = null
+          let bestCost = Infinity
+          for (const dir of [UP, DOWN, LEFT, RIGHT, null]) {
+            const copy = structuredClone(state)
+            const simRng = createRng(1)
+            let bumped = false
+            for (let k = 0; k < delay && !bumped; k++) bumped = step(copy, NONE, LOOK_DT, simRng).bumped !== undefined
+            if (!bumped) bumped = step(copy, { dx: 0, dy: 0, turn: dir }, LOOK_DT, simRng).bumped !== undefined
+            for (let k = 0; k < 60 && !bumped; k++) bumped = step(copy, NONE, LOOK_DT, simRng).bumped !== undefined || copy.phase === 'bumped'
+            if (bumped) continue
+            const lost = copy.stats.lost - state.stats.lost
+            const cost = Math.abs(copy.duck.y - ty) * 3 + Math.abs(copy.duck.x - tx) + (dir === null ? 0.5 : 0) + lost * 25
+            if (cost < bestCost) {
+              bestCost = cost
+              best = dir
+            }
+          }
+          if (best) {
+            pending.push({ at: i + delay, dir: best })
+            cooldown = delay + 2
+          } else {
+            cooldown = 3
+          }
+        }
+        cooldown -= 1
+        const turn = pending[0] && pending[0].at <= i ? (pending.shift()?.dir ?? null) : null
+        step(state, { dx: 0, dy: 0, turn }, BOT_DT, rng)
+      }
+      return state.score
+    }
+    const seeds = [1, 2, 3, 4, 5, 6]
+    const one = seeds.reduce((a, s) => a + playDelayed(s, 1), 0)
+    const three = seeds.reduce((a, s) => a + playDelayed(s, 3), 0)
+    expect(three).toBeGreaterThan(one * 1.35)
   })
 })
