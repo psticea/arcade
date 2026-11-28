@@ -9,102 +9,15 @@ import {
 import { fitCanvas } from '../../lib/neon.ts'
 import { getAudio, type ToneSpec } from '../../lib/audio.ts'
 import { formatScore } from '../../lib/math.ts'
-import { NEST_COLS, POINTS, POND_ROW, clearBonus, createState, isRiver, step, type Dir, type WaddleState } from './simulation.ts'
+import { NEST_COLS, POINTS, POND_ROW, clearBonus, createState, isRiver, step, type WaddleState } from './simulation.ts'
 import { addPopup, addRunaway, addSwimmer, computeLayout, createView, render, showBanner, updateView } from './renderer.ts'
 import { burst } from './art/fx.ts'
+import { createGestures } from './gestures.ts'
 import * as P from './art/palette.ts'
 
 const FEATHERS = ['#ffffff', '#f1f2fa'] as const
 const SPLASH = ['#ffffff', '#bfe8ff', '#8fd3ff'] as const
 const FLUFF = [P.DUCKLING, '#fff2b0'] as const
-
-/**
- * Swipes and taps on the board itself, so WADDLE plays one-handed on a phone.
- *
- * One swipe is exactly one hop, however long the flick — thumbs overshoot, and
- * an extra hop into traffic is the worst thing a control can do here. Turning
- * mid-drag hops the new way. Keeping the finger down after a swipe keeps
- * hopping that way, like holding a key. A quick tap hops the way Mama faces.
- * Mouse clicks are ignored — on a desktop the keyboard is the controller.
- */
-const SWIPE_HOLD_REPEAT = 0.35
-
-function createGestures(canvas: HTMLCanvasElement, tile: () => number) {
-  let id = -1
-  let ax = 0
-  let ay = 0
-  let started = 0
-  let firedAt = 0
-  let lastMove = 0
-  let dir: Dir | null = null
-  let turn: Dir | 'forward' | null = null
-
-  const down = (e: PointerEvent) => {
-    if (e.pointerType === 'mouse' || id !== -1) return
-    id = e.pointerId
-    ax = e.clientX
-    ay = e.clientY
-    started = performance.now()
-    dir = null
-    canvas.setPointerCapture?.(e.pointerId)
-  }
-  const move = (e: PointerEvent) => {
-    if (e.pointerId !== id) return
-    const dx = e.clientX - ax
-    const dy = e.clientY - ay
-    if (Math.hypot(dx, dy) < 6) return
-    lastMove = performance.now()
-    if (Math.hypot(dx, dy) < Math.max(20, tile() * 0.45)) return
-    const next = Math.abs(dx) > Math.abs(dy) ? { x: Math.sign(dx), y: 0 } : { x: 0, y: Math.sign(dy) }
-    // Re-anchor either way, so drifting on in the same direction never adds a hop.
-    ax = e.clientX
-    ay = e.clientY
-    if (dir && dir.x === next.x && dir.y === next.y) return
-    dir = next
-    turn = next
-    firedAt = performance.now()
-  }
-  const up = (e: PointerEvent) => {
-    if (e.pointerId !== id) return
-    if (!dir && performance.now() - started < 300) turn = 'forward'
-    id = -1
-    dir = null
-  }
-  const cancel = (e: PointerEvent) => {
-    if (e.pointerId !== id) return
-    id = -1
-    dir = null
-  }
-  canvas.addEventListener('pointerdown', down)
-  canvas.addEventListener('pointermove', move)
-  canvas.addEventListener('pointerup', up)
-  canvas.addEventListener('pointercancel', cancel)
-
-  return {
-    take(facing: Dir): Dir | null {
-      const t = turn
-      turn = null
-      return t === 'forward' ? { ...facing } : t
-    },
-    /** The direction a finger is holding still after a swipe, once held long enough to repeat. */
-    held(): Dir | null {
-      const now = performance.now()
-      const wait = SWIPE_HOLD_REPEAT * 1000
-      return dir && now - firedAt > wait && now - lastMove > wait ? dir : null
-    },
-    clear() {
-      turn = null
-      dir = null
-      id = -1
-    },
-    destroy() {
-      canvas.removeEventListener('pointerdown', down)
-      canvas.removeEventListener('pointermove', move)
-      canvas.removeEventListener('pointerup', up)
-      canvas.removeEventListener('pointercancel', cancel)
-    },
-  }
-}
 
 const waddle: GameModule = {
   mount(canvas: HTMLCanvasElement, options: GameOptions): GameInstance {
@@ -203,12 +116,14 @@ const waddle: GameModule = {
 
         const keys = readDirection(input)
         const swipeHeld = gestures.held()
+        view.holdCharge = gestures.holdProgress()
         const direction = keys.dx !== 0 || keys.dy !== 0 || !swipeHeld ? keys : { dx: swipeHeld.x, dy: swipeHeld.y }
         const turn = input.pressed('left') ? { x: -1, y: 0 }
           : input.pressed('right') ? { x: 1, y: 0 }
             : input.pressed('up') ? { x: 0, y: -1 }
               : input.pressed('down') ? { x: 0, y: 1 }
                 : gestures.take(state.duck.facing)
+        const bonusBefore = clearBonus(state)
         const fromX = state.duck.x
         const fromY = state.duck.y
         const events = step(state, {
@@ -248,7 +163,8 @@ const waddle: GameModule = {
           addRunaway(view, l.nest, l.x, l.y)
           if (!l.hit) continue
           addPopup(view, l.x + 0.5, l.y, lost.length > 1 ? `PEEP! −${lost.length}` : 'PEEP!', P.CORAL, 0.75 + lost.length * 0.08)
-          addPopup(view, l.x + 0.5, l.y + 0.7, `BONUS −${formatScore(POINTS.clearLostPenalty * lost.length * state.level)}`, '#ffffff', 0.6)
+          const deducted = Math.min(bonusBefore, POINTS.clearLostPenalty * lost.length * state.level)
+          if (deducted > 0) addPopup(view, l.x + 0.5, l.y - 0.7, `BONUS −${formatScore(deducted)}`, '#ffffff', 0.75)
           audio.play({ frequency: 1900, endFrequency: 900, duration: 0.18, waveform: 'sine', volume: 0.2 })
           if (l.cause === 'car') audio.play({ frequency: 520, duration: 0.09, waveform: 'square', volume: 0.12 })
           burst(view.particles, l.cause === 'car' ? 'feather' : 'drop', l.x + 0.5, l.y + 0.5, {

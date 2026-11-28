@@ -54,6 +54,8 @@ export interface View {
   touch: boolean
   /** The last bump was the rapids, so Mama is drawn tumbling in the water. */
   sweptAway: boolean
+  /** 0..1 while a thumb holds still after a swipe; fills a ring under Mama before hops repeat. */
+  holdCharge: number
   scenery?: HTMLCanvasElement
   veil?: HTMLCanvasElement
   sceneryKey: string
@@ -62,7 +64,7 @@ export interface View {
 export function createView(touch = false): View {
   return {
     time: 0, popups: [], particles: [], runaways: [], swimmers: new Map(), lineLeft: new Map(),
-    joy: 0, touch, sweptAway: false, sceneryKey: '',
+    joy: 0, touch, sweptAway: false, holdCharge: 0, sceneryKey: '',
   }
 }
 
@@ -352,6 +354,23 @@ function drawMamaNow(ctx: CanvasRenderingContext2D, state: WaddleState, view: Vi
     time: view.time,
     spin: sunk ? Math.sin(view.time * 9) * 0.5 : 0,
   })
+  // A thumb holding after a swipe: the ring fills, then the hops repeat.
+  if (view.holdCharge > 0.15 && state.phase === 'play') {
+    const cx = (pos.x + 0.5) * T
+    const cy = (pos.y + 0.86) * T
+    ctx.save()
+    ctx.lineCap = 'round'
+    ctx.lineWidth = Math.max(2, T * 0.06)
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)'
+    ctx.beginPath()
+    ctx.ellipse(cx, cy, T * 0.42, T * 0.16, 0, 0, Math.PI * 2)
+    ctx.stroke()
+    ctx.strokeStyle = P.GOLD
+    ctx.beginPath()
+    ctx.ellipse(cx, cy, T * 0.42, T * 0.16, 0, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * view.holdCharge)
+    ctx.stroke()
+    ctx.restore()
+  }
 }
 
 /** Traffic about to arrive, or a turtle about to dive, right where this bird is. */

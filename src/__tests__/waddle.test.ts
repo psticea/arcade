@@ -461,8 +461,14 @@ describe('WADDLE family', () => {
     expect(clearBonus(state)).toBe(POINTS.clearStart - 50 * POINTS.clearDrainPerSecond)
     state.levelLost = 2
     expect(clearBonus(state)).toBe(POINTS.clearStart - 50 * POINTS.clearDrainPerSecond - 2 * POINTS.clearLostPenalty)
+    state.levelLost = 0
     state.levelTime = 1e6
     expect(clearBonus(state)).toBe(POINTS.clearFloor)
+    // Losses still cost at the floor, down to nothing.
+    state.levelLost = 1
+    expect(clearBonus(state)).toBe(Math.max(0, POINTS.clearFloor - POINTS.clearLostPenalty))
+    state.levelLost = 10
+    expect(clearBonus(state)).toBe(0)
   })
 
   it('every duckling that runs home costs clear bonus', () => {

@@ -207,7 +207,10 @@ would not show up while playing the game the way it was meant to be played:
   wrap, must stay inside its bounds; and a careful lookahead bot asserts that
   **no family size dominates** — over a 150-second session a line of three
   outscores both two and five, because the full line loses several times as
-  many ducklings and each one costs clear bonus.
+  many ducklings and each one costs clear bonus (even below the bonus floor).
+  Gesture tests pin the phone controls: a flick of any length is one hop, a
+  thumb curling at the end of a flick adds nothing, a brief pause before lifting
+  never repeats, and only a deliberate hold does.
 - **BALLAST** — headless policy runs assert that **no strategy dominates**: sitting
   in the safe centre scores almost nothing, micro-flipping loses to a committed
   line, spamming the double-flip loses to using it sparingly, and both the

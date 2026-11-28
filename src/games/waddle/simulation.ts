@@ -651,8 +651,10 @@ function clearIfAllHome(state: WaddleState, events: WaddleEvents): void {
 
 /** What clearing the level right now would pay. */
 export function clearBonus(state: WaddleState): number {
-  const ticked = POINTS.clearStart - POINTS.clearDrainPerSecond * state.levelTime - POINTS.clearLostPenalty * state.levelLost
-  return Math.max(POINTS.clearFloor, Math.round(ticked / 10) * 10) * state.level
+  const ticked = POINTS.clearStart - POINTS.clearDrainPerSecond * state.levelTime
+  const timed = Math.max(POINTS.clearFloor, Math.round(ticked / 10) * 10)
+  // Lost ducklings come off after the floor, so every one of them always costs.
+  return Math.max(0, timed - POINTS.clearLostPenalty * state.levelLost) * state.level
 }
 
 function addScore(state: WaddleState, points: number, events: WaddleEvents): void {
