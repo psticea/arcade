@@ -2,7 +2,8 @@ import { describe, it, expect } from 'vitest'
 import { createRng } from '../lib/prng.ts'
 import {
   CAPTURE_CELLS, CLAIMED, COLS, INTERIOR, OPEN, ROWS, TRAIL,
-  POINTS, SPARX_SAFE_STEPS, claimedPercent, clearBonus, coastDistances, createState, cutPoints, findOpenRegions, index, isWalkable, levelParams, step,
+  POINTS, SPARX_SAFE_STEPS, claimedPercent, clearBonus, coastDistances, createState, cutPoints,
+  findOpenRegions, index, isWalkable, levelParams, previewCut, qixLineDistance, step,
   type CleaveEvents, type CleaveInput, type CleaveState,
 } from '../games/cleave/simulation.ts'
 
@@ -199,7 +200,8 @@ describe('CLEAVE claiming', () => {
     expect(state.claimed).toBe(boxCells)
     // The Qix side is untouched.
     expect(state.grid[index(COLS - 8, ROWS / 2)]).toBe(OPEN)
-    expect(state.score).toBe(cutPoints(boxCells, 1))
+    expect(claim?.clean).toBe(true)
+    expect(state.score).toBe(cutPoints(boxCells, 1, 1, true))
   })
 
   it('score-earned lives stop at the cap', () => {
@@ -285,10 +287,75 @@ describe('CLEAVE claiming', () => {
     expect(state.stats.gems).toBe(1)
   })
 
-  it('bigger single cuts pay superlinearly more', () => {
-    const small = cutPoints(Math.round(INTERIOR * 0.02), 1)
-    const large = cutPoints(Math.round(INTERIOR * 0.2), 1)
+  it('bigger clean cuts pay superlinearly more, while past-30% bisectors taper', () => {
+    const small = cutPoints(Math.round(INTERIOR * 0.02), 1, 1, false)
+    const large = cutPoints(Math.round(INTERIOR * 0.2), 1, 1, true)
     expect(large).toBeGreaterThan(small * 10 * 2.5)
+    // Two chained clean 20% cuts beat one lucky 50% opening bisector.
+    const twoClean = cutPoints(Math.round(INTERIOR * 0.2), 1, 1, true)
+      + cutPoints(Math.round(INTERIOR * 0.2), 1, 2, true)
+    const oneBisector = cutPoints(Math.round(INTERIOR * 0.5), 1, 1, true)
+    expect(twoClean).toBeGreaterThan(oneBisector * 0.9)
+  })
+
+  it('clean cuts build a streak multiplier that resets on death', () => {
+    const state = readyState()
+    parkQix(state, COLS - 6, 8)
+    state.gems = []
+    // First clean box on bottom-left
+    drive(state, 0, -1, 10)
+    const log1 = drive(state, -1, 0, COLS)
+    expect(log1.find((e) => e.claimed)?.claimed?.streak).toBe(1)
+    expect(state.streak).toBe(1)
+
+    // Second clean box right above box 1 (player is on left shore at x=0, y=ROWS-11)
+    drive(state, 0, -1, 10)
+    drive(state, 1, 0, 14)
+    drive(state, 0, 1, 14)
+    expect(state.player.drawing).toBe(false)
+    expect(state.streak).toBe(2)
+
+    // Crossing own line resets streak and records exact cause
+    state.player.x = state.player.px = Math.floor(COLS / 2) + 4
+    state.player.y = state.player.py = ROWS - 1
+    drive(state, 0, -1, 6)
+    drive(state, 1, 0, 3)
+    drive(state, 0, 1, 2)
+    drive(state, -1, 0, 4)
+    expect(state.lastDeathCause).toBe('self')
+    expect(state.streak).toBe(0)
+  })
+
+  it('previewCut predicts claimed area toward shore and warns on self-crossing', () => {
+    const state = readyState()
+    parkQix(state, COLS - 6, 8)
+    drive(state, 0, -1, 10)
+    drive(state, -1, 0, 3)
+    const preview = previewCut(state)
+    expect(preview).not.toBeNull()
+    expect(preview?.selfHit).toBeUndefined()
+    expect(preview?.percent ?? 0).toBeGreaterThan(8)
+    expect(preview?.landX).toBe(0)
+
+    // Turn down then right directly toward our own vertical trail
+    drive(state, 0, 1, 3)
+    const rng = createRng(21)
+    step(state, { dx: 1, dy: 0, turn: { x: 1, y: 0 }, surge: false }, DT, rng)
+    const dangerPreview = previewCut(state)
+    expect(dangerPreview?.selfHit).toBeDefined()
+    expect(dangerPreview?.selfHit?.x).toBe(Math.floor(COLS / 2))
+  })
+
+  it('a long exposed line alerts the jellyfish to pursue it', () => {
+    const state = readyState(3)
+    const q = state.qix[0]
+    if (!q) throw new Error('no qix')
+    q.x = 8.5
+    q.y = 20.5
+    q.heading = Math.PI
+    q.turnTimer = 10
+    drive(state, 0, -1, 18)
+    expect(q.alert).toBeGreaterThan(0.35)
   })
 
   it('a Qix fenced into a small pocket is trapped, and trapping the last one fills the board', () => {
@@ -424,13 +491,13 @@ function botInput(state: CleaveState, plan: { dirs: { x: number; y: number }[] }
     const fy = p.y + d.y
     if (fx < 0 || fy < 0 || fx >= COLS || fy >= ROWS) continue
     if (grid[index(fx, fy)] !== OPEN) continue
-    if (!qixFar(fx, fy, 16)) continue
+    if (!qixFar(fx, fy, 11)) continue
     const side = { x: d.y !== 0 ? 1 : 0, y: d.x !== 0 ? 1 : 0 }
     const along = openRun(grid, fx + d.x * 3, fy + d.y * 3, side) > openRun(grid, fx + d.x * 3, fy + d.y * 3, { x: -side.x, y: -side.y })
       ? side : { x: -side.x, y: -side.y }
     plan.dirs = [
       ...Array.from({ length: 4 }, () => d),
-      ...Array.from({ length: 12 }, () => along),
+      ...Array.from({ length: 9 }, () => along),
       ...Array.from({ length: 6 }, () => ({ x: -d.x, y: -d.y })),
     ]
     return { dx: d.x, dy: d.y, turn: d, surge: false }
@@ -520,5 +587,138 @@ describe('CLEAVE playability', () => {
         for (let i = 0; i < state.grid.length; i++) expect(state.grid[i]).not.toBe(TRAIL)
       }
     }
+  })
+
+  it('deliberate skilled play decisively beats reckless dives, hold-up, and random mashing', () => {
+    interface Profile {
+      diveMin: number; diveMax: number; runMin: number; runMax: number
+      safeMargin: number; bailDist: number; useSurge: boolean; seekGems: boolean
+    }
+    const runProfile = (profile: Profile, seeds: number, seconds: number) => {
+      const scores: number[] = []
+      for (let seed = 0; seed < seeds; seed++) {
+        const rng = createRng(seed + 100)
+        const state = createState(rng)
+        const plan = { dirs: [] as { x: number; y: number }[] }
+        let decision = NONE
+        let lastKey = ''
+        for (let i = 0; i < seconds / DT && state.phase !== 'over'; i++) {
+          const key = `${state.player.x},${state.player.y},${state.player.drawing},${state.phase}`
+          if (key !== lastKey) {
+            lastKey = key
+            decision = state.phase === 'play' ? profileInput(state, plan, profile) : NONE
+            if (!state.player.drawing && state.phase !== 'play') plan.dirs = []
+          }
+          const events = step(state, decision, DT, rng)
+          if (events.died) plan.dirs = []
+        }
+        scores.push(state.score)
+      }
+      scores.sort((a, b) => a - b)
+      return {
+        avg: scores.reduce((a, b) => a + b, 0) / scores.length,
+        med: scores[Math.floor(scores.length / 2)] ?? 0,
+      }
+    }
+
+    const profileInput = (state: CleaveState, plan: { dirs: { x: number; y: number }[] }, profile: Profile): CleaveInput => {
+      const p = state.player
+      const { grid } = state
+      const minQix = (x: number, y: number) =>
+        state.qix.reduce((m, q) => Math.min(m, Math.hypot(q.x - x, q.y - y)), Infinity)
+      if (p.drawing) {
+        const lineDist = qixLineDistance(state)
+        if (lineDist >= profile.bailDist) {
+          const next = plan.dirs.shift()
+          if (next) return { dx: next.x, dy: next.y, turn: next, surge: profile.useSurge && lineDist < profile.bailDist + 3.5 }
+        } else {
+          plan.dirs = []
+        }
+        const route = bfs(grid, index(p.x, p.y), (c) => grid[c] === CLAIMED, (c) => grid[c] === OPEN || grid[c] === CLAIMED)
+        if (route !== undefined) {
+          const dx = (route % COLS) - p.x
+          const dy = Math.floor(route / COLS) - p.y
+          if (!(dx === -p.dir.x && dy === -p.dir.y)) {
+            return { dx, dy, turn: { x: dx, y: dy }, surge: profile.useSurge && lineDist < profile.bailDist + 4 }
+          }
+        }
+        const side = { x: p.dir.y !== 0 ? 1 : 0, y: p.dir.x !== 0 ? 1 : 0 }
+        return { dx: side.x, dy: side.y, turn: side, surge: profile.useSurge }
+      }
+
+      for (const d of [{ x: 0, y: -1 }, { x: 0, y: 1 }, { x: -1, y: 0 }, { x: 1, y: 0 }]) {
+        const fx = p.x + d.x
+        const fy = p.y + d.y
+        if (fx < 0 || fy < 0 || fx >= COLS || fy >= ROWS) continue
+        if (grid[index(fx, fy)] !== OPEN) continue
+        if (minQix(fx, fy) < profile.safeMargin) continue
+        const depthAvail = openRun(grid, fx, fy, d)
+        if (depthAvail < 3) continue
+        const depth = Math.min(Math.max(profile.diveMin, Math.min(profile.diveMax, Math.floor(depthAvail * 0.65))), depthAvail - 1)
+        const side = { x: d.y !== 0 ? 1 : 0, y: d.x !== 0 ? 1 : 0 }
+        const opp = { x: -side.x, y: -side.y }
+        const runA = openRun(grid, fx + d.x * depth, fy + d.y * depth, side)
+        const runB = openRun(grid, fx + d.x * depth, fy + d.y * depth, opp)
+        const along = runA >= runB ? side : opp
+        const availAlong = along === side ? runA : runB
+        const run = Math.min(profile.runMax, Math.max(profile.runMin, Math.min(availAlong, profile.runMax)))
+        plan.dirs = [
+          ...Array.from({ length: Math.max(1, depth - 1) }, () => d),
+          ...Array.from({ length: Math.max(1, run) }, () => along),
+          ...Array.from({ length: depth + 2 }, () => ({ x: -d.x, y: -d.y })),
+        ]
+        return { dx: d.x, dy: d.y, turn: d, surge: false }
+      }
+
+      let best = -1
+      let bestScore = -Infinity
+      for (let c = 0; c < grid.length; c++) {
+        if (grid[c] !== CLAIMED) continue
+        const x = c % COLS
+        const y = Math.floor(c / COLS)
+        const coast = [c - 1, c + 1, c - COLS, c + COLS].some((n) => n >= 0 && n < grid.length && grid[n] === OPEN)
+        if (!coast) continue
+        const score = minQix(x, y) - Math.hypot(x - p.x, y - p.y) * 0.18
+        if (score > bestScore) { bestScore = score; best = c }
+      }
+      if (best < 0) return NONE
+      const route = bfs(grid, index(p.x, p.y), (c) => c === best, (c) => isWalkable(state, c))
+      if (route === undefined) return NONE
+      return { dx: (route % COLS) - p.x, dy: Math.floor(route / COLS) - p.y, surge: false }
+    }
+
+    const runFixed = (seeds: number, seconds: number, fn: (rng: ReturnType<typeof createRng>) => CleaveInput) => {
+      let total = 0
+      for (let seed = 0; seed < seeds; seed++) {
+        const rng = createRng(seed + 100)
+        const botRng = createRng(seed + 999)
+        const state = createState(rng)
+        let input = NONE
+        for (let i = 0; i < seconds / DT && state.phase !== 'over'; i++) {
+          if (i % 24 === 0) input = fn(botRng)
+          step(state, input, DT, rng)
+        }
+        total += state.score
+      }
+      return total / seeds
+    }
+
+    const SEEDS = 12
+    const SECONDS = 75
+    const skilled = runProfile({ diveMin: 7, diveMax: 12, runMin: 12, runMax: 19, safeMargin: 13, bailDist: 7.5, useSurge: true, seekGems: true }, SEEDS, SECONDS)
+    const cautious = runProfile({ diveMin: 3, diveMax: 4, runMin: 6, runMax: 10, safeMargin: 12, bailDist: 8, useSurge: false, seekGems: false }, SEEDS, SECONDS)
+    const reckless = runProfile({ diveMin: 16, diveMax: 24, runMin: 20, runMax: 30, safeMargin: 7, bailDist: 3, useSurge: true, seekGems: false }, SEEDS, SECONDS)
+    const holdUp = runFixed(SEEDS, SECONDS, () => ({ dx: 0, dy: -1, turn: { x: 0, y: -1 }, surge: false }))
+    const DIRS = [{ x: 1, y: 0 }, { x: -1, y: 0 }, { x: 0, y: 1 }, { x: 0, y: -1 }]
+    const random = runFixed(SEEDS, SECONDS, (r) => {
+      const d = r.pick(DIRS)
+      return { dx: d.x, dy: d.y, turn: d, surge: r.chance(0.25) }
+    })
+
+    expect(skilled.avg).toBeGreaterThan(reckless.avg * 2)
+    expect(skilled.med).toBeGreaterThan(reckless.med * 3)
+    expect(skilled.avg).toBeGreaterThan(cautious.avg * 2)
+    expect(cautious.avg).toBeGreaterThan(holdUp * 3 + 2_000)
+    expect(cautious.avg).toBeGreaterThan(random * 3 + 2_000)
   })
 })

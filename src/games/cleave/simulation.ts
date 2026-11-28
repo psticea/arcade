@@ -21,8 +21,8 @@
  */
 import type { Rng } from '../../lib/prng.ts'
 
-export const COLS = 64
-export const ROWS = 44
+export const COLS = 36
+export const ROWS = 52
 export const OPEN = 0
 export const CLAIMED = 1
 export const TRAIL = 2
@@ -36,43 +36,52 @@ export const FIRST_EXTRA_LIFE = 50_000
 export const EXTRA_LIFE_EVERY = 100_000
 
 /** A pocket this small or smaller with a Qix inside captures the Qix. */
-export const CAPTURE_CELLS = 200
+export const CAPTURE_CELLS = 140
 
-export const LAND_SPEED = 20
-export const FIELD_SPEED = 13
+export const LAND_SPEED = 18
+export const FIELD_SPEED = 11.5
 export const SURGE_MULTIPLIER = 1.7
 /** Seconds of surge from a full meter, and seconds to refill it from empty. */
-export const SURGE_SECONDS = 1.3
-export const SURGE_REFILL_SECONDS = 3.5
+export const SURGE_SECONDS = 1.35
+export const SURGE_REFILL_SECONDS = 3.2
 /**
  * Holding an arrow along the coast into an inside corner does not launch you
  * into the field unless you keep pushing this long — or press the arrow fresh.
  */
-export const LEDGE_HOLD = 0.15
+export const LEDGE_HOLD = 0.16
 
 /** Qix body radius in cells. Collision and the drawn body use the same number. */
-export const QIX_HIT = 1.7
+export const QIX_HIT = 1.6
 /** How far ahead of its centre a Qix probes for land: its whole body, so it never overlaps land. */
 export const QIX_RADIUS = QIX_HIT
 
-export const READY_TIME = 1.5
-export const DYING_TIME = 1.1
-export const CLEAR_TIME = 1.8
+export const READY_TIME = 1.1
+/** Fresh input can begin play once this much of the intro beat has elapsed. */
+export const READY_SKIP_AFTER = 0.2
+export const DYING_TIME = 1.0
+export const CLEAR_TIME = 1.7
 export const INVULNERABLE_TIME = 1.6
 
+/** Single-cut area above this share of the board pays at a tapered rate, so one lucky bisector never dominates. */
+export const CUT_DIMINISH_SHARE = 0.30
+export const CUT_DIMINISH_RATE = 0.35
+export const MAX_STREAK = 6
+export const CLOSE_CALL_MARGIN = 2.4
+
 export const POINTS = {
-  perCell: 5,
+  perCell: 4,
   gem: 2_500,
   trap: 15_000,
+  closeCall: 1_000,
   /** The clear bonus starts here and ticks down while you play, Donkey Kong style. */
   clearStart: 20_000,
-  clearFloor: 5_000,
-  clearDrainPerSecond: 150,
+  clearFloor: 4_000,
+  clearDrainPerSecond: 180,
   overshootPerPercent: 1_000,
 } as const
 
 /** After a cut, no Sparx is left closer than this many coast steps to the ship. */
-export const SPARX_SAFE_STEPS = 8
+export const SPARX_SAFE_STEPS = 7
 
 /** What clearing the level right now would pay, before any overshoot. */
 export function clearBonus(state: CleaveState): number {
@@ -113,6 +122,13 @@ export interface Qix {
   turnTimer: number
   /** Cells in the open pocket this Qix lives in. Small means nearly trapped. */
   room: number
+  /** 0..1 aggression when locking onto a long exposed line. */
+  alert: number
+  /** Point on the live line this Qix is currently eyeing. */
+  targetX: number
+  targetY: number
+  /** Brief grace after a wall bounce so pursuit glides around peninsulas. */
+  bounceLock: number
 }
 
 export interface Sparx {
@@ -155,6 +171,14 @@ export interface CleaveState {
   phaseTimer: number
   /** Seconds of play on this level. The clear bonus counts down with it. */
   levelTime: number
+  /** Seconds spent out in open water on the current unfinished line. */
+  cutTime: number
+  /** Closest any Qix came to the current line while it was open. */
+  minQixDist: number
+  /** Consecutive clean cuts without losing a boat (0..MAX_STREAK). */
+  streak: number
+  /** Cause of the most recent life loss, so the end card stays honest. */
+  lastDeathCause?: DeathCause
   invulnerable: number
   surge: number
   surging: boolean
@@ -163,7 +187,10 @@ export interface CleaveState {
   elapsed: number
   stats: {
     cuts: number
+    cleanCuts: number
     bestCut: number
+    bestStreak: number
+    closeCalls: number
     gems: number
     trapped: number
     levelsCleared: number
@@ -182,8 +209,20 @@ export interface CleaveInput {
 export interface ClaimEvent {
   cells: number[]
   percent: number
-  /** Size multiplier: ×1 under 10%, ×2 from 10%, ×3 from 20%… */
+  /** Size tier: 1 (<5%), 2 (5–12%), 3 (12–22%), 4 (22%+). */
   tier: number
+  /** Size multiplier for this cut (1.0, 1.5, 2.2, 2.8). */
+  sizeMult: number
+  /** True when the cut was compact, tidy, and substantial enough to build streak. */
+  clean: boolean
+  /** Number of 90-degree turns in the drawn line. */
+  bends: number
+  /** Cells claimed per cell of drawn line. */
+  efficiency: number
+  /** Active chain streak count after this cut. */
+  streak: number
+  /** True when a Qix came within a hair of the line before it closed. */
+  closeCall: boolean
   /**
    * The line split jellyfish into separate pockets and so filled nothing but
    * itself — legal, but it looks like a failed cut unless the game says so.
@@ -198,6 +237,20 @@ export interface ClaimEvent {
   /** Centroid of everything claimed, for the score popup. */
   cx: number
   cy: number
+}
+
+export interface CutPreview {
+  /** Cells that would be claimed if the boat sailed straight ahead to shore. */
+  cells: number[]
+  percent: number
+  tier: number
+  /** If sailing straight ahead would hit your own line, the impact cell. */
+  selfHit?: { x: number; y: number }
+  /** Projected straight path cells from the boat to shore or selfHit. */
+  path: { x: number; y: number }[]
+  /** Land cell where straight continuation would close. */
+  landX?: number
+  landY?: number
 }
 
 export interface CleaveEvents {
@@ -255,21 +308,40 @@ export function isWalkable(state: Pick<CleaveState, 'grid' | 'edge'>, cell: numb
 export function levelParams(level: number) {
   return {
     qix: level >= 7 ? 3 : level >= 4 ? 2 : 1,
-    qixSpeed: Math.min(18, 8.5 + 1.1 * (level - 1)),
+    qixSpeed: Math.min(15.5, 7.6 + 0.9 * (level - 1)),
     sparx: level <= 1 ? 0 : Math.min(4, 1 + Math.floor((level - 2) / 2)),
-    sparxSpeed: Math.min(14, 7 + 0.7 * (level - 1)),
+    sparxSpeed: Math.min(12.5, 6.4 + 0.65 * (level - 1)),
     gems: Math.min(6, 2 + level),
   }
 }
 
-/** ×1 under 10% of the board, ×2 from 10%, ×3 from 20%, and so on. */
+/** Cut size tier: 1 (<5%), 2 (5–12%), 3 (12–22%), 4 (22%+). */
 export function cutTier(cells: number): number {
-  return 1 + Math.floor((cells / INTERIOR) * 10)
+  const pct = (cells / INTERIOR) * 100
+  if (pct >= 22) return 4
+  if (pct >= 12) return 3
+  if (pct >= 5) return 2
+  return 1
 }
 
-/** Points for one cut: area times a size multiplier, times the level. */
-export function cutPoints(cells: number, level: number): number {
-  return cells * POINTS.perCell * cutTier(cells) * level
+/** Capped size multiplier: rewards bold 12–28% cuts without letting giant lucky bisectors run away. */
+export function cutMultiplier(cells: number): number {
+  const tier = cutTier(cells)
+  return tier === 4 ? 2.8 : tier === 3 ? 2.2 : tier === 2 ? 1.5 : 1.0
+}
+
+/** Streak multiplier for consecutive clean cuts (×1.0 up to ×2.25). */
+export function streakMultiplier(streak: number): number {
+  const clamped = Math.max(0, Math.min(MAX_STREAK, streak))
+  return 1 + Math.max(0, clamped - 1) * 0.25
+}
+
+/** Points for one cut: tapered area × size tier × chain streak × clean bonus × level. */
+export function cutPoints(cells: number, level: number, streak = 1, clean = false): number {
+  const cap = INTERIOR * CUT_DIMINISH_SHARE
+  const effective = cells <= cap ? cells : cap + (cells - cap) * CUT_DIMINISH_RATE
+  const cleanBonus = clean ? 1.2 : 1.0
+  return Math.round(effective * POINTS.perCell * cutMultiplier(cells) * streakMultiplier(streak) * cleanBonus * level)
 }
 
 export function createState(rng: Rng): CleaveState {
@@ -294,12 +366,19 @@ export function createState(rng: Rng): CleaveState {
     phase: 'ready',
     phaseTimer: READY_TIME,
     levelTime: 0,
+    cutTime: 0,
+    minQixDist: Infinity,
+    streak: 0,
+    lastDeathCause: undefined,
     invulnerable: 0,
     surge: 1,
     surging: false,
     surgeLocked: false,
     elapsed: 0,
-    stats: { cuts: 0, bestCut: 0, gems: 0, trapped: 0, levelsCleared: 0 },
+    stats: {
+      cuts: 0, cleanCuts: 0, bestCut: 0, bestStreak: 0, closeCalls: 0,
+      gems: 0, trapped: 0, levelsCleared: 0,
+    },
   }
   setupLevel(state, rng)
   return state
@@ -322,6 +401,8 @@ export function setupLevel(state: CleaveState, rng: Rng): void {
     edge[index(COLS - 1, y)] = 1
   }
   state.levelTime = 0
+  state.cutTime = 0
+  state.minQixDist = Infinity
   state.claimed = 0
   state.trail = []
   state.version += 1
@@ -340,18 +421,24 @@ export function setupLevel(state: CleaveState, rng: Rng): void {
 
   state.qix = []
   for (let i = 0; i < params.qix; i++) {
+    const qx = rng.range(COLS * 0.28, COLS * 0.72)
+    const qy = rng.range(ROWS * 0.24, ROWS * 0.58)
     state.qix.push({
-      x: rng.range(COLS * 0.3, COLS * 0.7),
-      y: rng.range(ROWS * 0.2, ROWS * 0.55),
+      x: qx,
+      y: qy,
       heading: rng.range(0, Math.PI * 2),
       speed: params.qixSpeed,
       turnTimer: rng.range(0.3, 1),
       room: INTERIOR,
+      alert: 0,
+      targetX: qx,
+      targetY: qy,
+      bounceLock: 0,
     })
   }
 
-  // Sparx enter from the top corners and the top middle — as far from the
-  // player's start as the land allows.
+  // Crabs enter from the top corners and the top middle — as far from the
+  // player's start as the shore allows.
   const sparxStarts: [number, number][] = [
     [1, 0], [COLS - 2, 0], [Math.floor(COLS / 2), 0], [0, Math.floor(ROWS / 3)],
   ]
@@ -366,10 +453,10 @@ export function setupLevel(state: CleaveState, rng: Rng): void {
 
   state.gems = []
   for (let attempt = 0; attempt < 400 && state.gems.length < params.gems; attempt++) {
-    const x = rng.int(5, COLS - 6)
-    const y = rng.int(5, ROWS - 6)
-    const crowded = state.gems.some((g) => Math.abs(g.x - x) + Math.abs(g.y - y) < 10)
-    const nearQix = state.qix.some((q) => Math.hypot(q.x - x, q.y - y) < 5)
+    const x = rng.int(4, COLS - 5)
+    const y = rng.int(4, ROWS - 5)
+    const crowded = state.gems.some((g) => Math.abs(g.x - x) + Math.abs(g.y - y) < 8)
+    const nearQix = state.qix.some((q) => Math.hypot(q.x - x, q.y - y) < 4.5)
     if (!crowded && !nearQix) state.gems.push({ x, y, taken: false })
   }
 
@@ -399,7 +486,9 @@ export function step(state: CleaveState, input: CleaveInput, dt: number, rng: Rn
     case 'ready':
       moveQix(state, dt, rng)
       state.phaseTimer -= dt
-      if (state.phaseTimer <= 0) state.phase = 'play'
+      if (state.phaseTimer <= 0 || (input.turn && state.phaseTimer <= READY_TIME - READY_SKIP_AFTER)) {
+        state.phase = 'play'
+      }
       return events
     case 'dying':
       state.phaseTimer -= dt
@@ -428,6 +517,7 @@ export function step(state: CleaveState, input: CleaveInput, dt: number, rng: Rn
 
   const held: Dir = { x: Math.sign(input.dx), y: input.dx !== 0 ? 0 : Math.sign(input.dy) }
   state.levelTime += dt
+  if (state.player.drawing) state.cutTime += dt
   const moving = state.player.drawing || held.x !== 0 || held.y !== 0
   updateSurge(state, input.surge, moving, dt)
   state.invulnerable = Math.max(0, state.invulnerable - dt)
@@ -436,9 +526,12 @@ export function step(state: CleaveState, input: CleaveInput, dt: number, rng: Rn
   if (state.phase !== 'play') return events
 
   moveQix(state, dt, rng)
-  if (state.player.drawing && state.invulnerable <= 0 && qixCutsLine(state)) {
-    die(state, 'qix', events)
-    return events
+  if (state.player.drawing) {
+    state.minQixDist = Math.min(state.minQixDist, qixLineDistance(state))
+    if (state.invulnerable <= 0 && qixCutsLine(state)) {
+      die(state, 'qix', events)
+      return events
+    }
   }
 
   moveSparx(state, dt, rng)
@@ -547,6 +640,8 @@ function stepPlayer(state: CleaveState, events: CleaveEvents): void {
       player.y = ty
       grid[target] = TRAIL
       state.trail = [target]
+      state.cutTime = 0
+      state.minQixDist = Infinity
       events.startedCut = true
       events.moved = true
     }
@@ -571,6 +666,29 @@ function stepPlayer(state: CleaveState, events: CleaveEvents): void {
   }
 }
 
+/** Count 90-degree turns along a trail from `(startX, startY)` through `trail` to `(endX, endY)`. */
+function countTrailBends(startX: number, startY: number, trail: number[], endX: number, endY: number): number {
+  let prevX = startX
+  let prevY = startY
+  let prevDx = 0
+  let prevDy = 0
+  let bends = 0
+  const visit = (x: number, y: number) => {
+    const dx = Math.sign(x - prevX)
+    const dy = Math.sign(y - prevY)
+    if (dx !== 0 || dy !== 0) {
+      if ((prevDx !== 0 || prevDy !== 0) && (dx !== prevDx || dy !== prevDy)) bends += 1
+      prevDx = dx
+      prevDy = dy
+    }
+    prevX = x
+    prevY = y
+  }
+  for (const cell of trail) visit(cellX(cell), cellY(cell))
+  visit(endX, endY)
+  return bends
+}
+
 /**
  * The line reached land. Turn it into land, then fill every open pocket that
  * has no Qix in it — and every pocket small enough to trap one.
@@ -579,6 +697,7 @@ export function closeCut(state: CleaveState, events: CleaveEvents): void {
   const { grid } = state
   const player = state.player
   const claimedCells: number[] = []
+  const bends = countTrailBends(player.startX, player.startY, state.trail, player.x, player.y)
 
   for (const cell of state.trail) {
     grid[cell] = CLAIMED
@@ -586,6 +705,7 @@ export function closeCut(state: CleaveState, events: CleaveEvents): void {
     claimedCells.push(cell)
   }
   state.trail = []
+  state.cutTime = 0
   player.drawing = false
   player.turns = []
 
@@ -645,9 +765,26 @@ export function closeCut(state: CleaveState, events: CleaveEvents): void {
 
   const percent = (claimedCells.length / INTERIOR) * 100
   const tier = cutTier(claimedCells.length)
-  const points = cutPoints(claimedCells.length, state.level)
+  const sizeMult = cutMultiplier(claimedCells.length)
+  const split = claimedCells.length === lineOnly && new Set(qixRegion).size > 1
+  const efficiency = claimedCells.length / Math.max(1, lineOnly)
+  const clean = !split && percent >= 5 && bends <= 3 && efficiency >= 2.8
+  if (clean) {
+    state.streak = Math.min(MAX_STREAK, state.streak + 1)
+    state.stats.cleanCuts += 1
+  } else if (bends > 4) {
+    state.streak = Math.max(0, state.streak - 1)
+  }
+  state.stats.bestStreak = Math.max(state.stats.bestStreak, state.streak)
+
+  const closeCall = !split && percent >= 4 && state.minQixDist < QIX_HIT + CLOSE_CALL_MARGIN
+  if (closeCall) state.stats.closeCalls += 1
+  state.minQixDist = Infinity
+
+  const points = cutPoints(claimedCells.length, state.level, Math.max(1, state.streak), clean)
     + gems * POINTS.gem * state.level
     + trappedQix.size * POINTS.trap * state.level
+    + (closeCall ? POINTS.closeCall * state.level : 0)
 
   let sx = 0
   let sy = 0
@@ -666,7 +803,13 @@ export function closeCut(state: CleaveState, events: CleaveEvents): void {
     cells: claimedCells,
     percent,
     tier,
-    split: claimedCells.length === lineOnly && new Set(qixRegion).size > 1,
+    sizeMult,
+    clean,
+    bends,
+    efficiency,
+    streak: state.streak,
+    closeCall,
+    split,
     points,
     gems,
     trapped: trappedQix.size,
@@ -686,6 +829,70 @@ export function closeCut(state: CleaveState, events: CleaveEvents): void {
     state.phase = 'clear'
     state.phaseTimer = CLEAR_TIME
     events.levelClear = { level: state.level, bonus, percent: total, perfect: state.qix.length === 0 }
+  }
+}
+
+/**
+ * Predict what would happen if the boat sailed straight ahead until shore or
+ * its own line. Pure and fast enough to run whenever the boat advances a cell.
+ */
+export function previewCut(state: CleaveState): CutPreview | null {
+  const player = state.player
+  if (!player.drawing || state.trail.length === 0) return null
+  const dir = player.turns[0] ?? player.dir
+  if (dir.x === 0 && dir.y === 0) return null
+
+  const path: { x: number; y: number }[] = []
+  let x = player.x + dir.x
+  let y = player.y + dir.y
+  let landX: number | undefined
+  let landY: number | undefined
+
+  while (inBounds(x, y)) {
+    const kind = state.grid[index(x, y)]
+    if (kind === TRAIL) {
+      return { cells: [], percent: 0, tier: 1, selfHit: { x, y }, path }
+    }
+    if (kind === CLAIMED) {
+      landX = x
+      landY = y
+      break
+    }
+    path.push({ x, y })
+    x += dir.x
+    y += dir.y
+  }
+
+  if (landX === undefined || landY === undefined) return null
+
+  const copy = new Uint8Array(state.grid)
+  const cells: number[] = []
+  for (const c of state.trail) {
+    copy[c] = CLAIMED
+    cells.push(c)
+  }
+  for (const p of path) {
+    const c = index(p.x, p.y)
+    copy[c] = CLAIMED
+    cells.push(c)
+  }
+
+  const regions = findOpenRegions(copy)
+  const qixRegion = state.qix.map((q) => regions.id[index(Math.floor(q.x), Math.floor(q.y))] ?? -1)
+  regions.cells.forEach((regionCells, id) => {
+    const holders = qixRegion.filter((r) => r === id).length
+    if (holders > 0 && regionCells.length > CAPTURE_CELLS) return
+    for (const c of regionCells) cells.push(c)
+  })
+
+  const percent = (cells.length / INTERIOR) * 100
+  return {
+    cells,
+    percent,
+    tier: cutTier(cells.length),
+    path,
+    landX,
+    landY,
   }
 }
 
@@ -787,6 +994,11 @@ function die(state: CleaveState, cause: DeathCause, events: CleaveEvents): void 
   for (const cell of trail) state.grid[cell] = OPEN
   events.died = { cause, x: player.x, y: player.y, trail, startX: player.startX, startY: player.startY }
   state.trail = []
+  state.cutTime = 0
+  state.minQixDist = Infinity
+  state.streak = 0
+  state.lastDeathCause = cause
+  for (const q of state.qix) q.alert = 0
 
   if (player.drawing) {
     player.x = player.px = player.startX
@@ -860,6 +1072,32 @@ export function coastDistances(state: Pick<CleaveState, 'grid' | 'edge'>, from: 
   return distance
 }
 
+function wrapAngle(a: number): number {
+  let d = (a + Math.PI) % (Math.PI * 2)
+  if (d < 0) d += Math.PI * 2
+  return d - Math.PI
+}
+
+function nearestLinePoint(state: CleaveState, q: Qix): { x: number; y: number; dist: number } {
+  const ship = shipCentre(state)
+  let bx = ship.x
+  let by = ship.y
+  let best = Math.hypot(ship.x - q.x, ship.y - q.y)
+  const ahead = state.trail[state.trail.length - 1]
+  for (const cell of state.trail) {
+    if (cell === ahead) continue
+    const cx = cellX(cell) + 0.5
+    const cy = cellY(cell) + 0.5
+    const d = Math.hypot(cx - q.x, cy - q.y)
+    if (d < best) {
+      best = d
+      bx = cx
+      by = cy
+    }
+  }
+  return { x: bx, y: by, dist: best }
+}
+
 function moveQix(state: CleaveState, dt: number, rng: Rng): void {
   const { grid } = state
   const passable = (x: number, y: number): boolean => {
@@ -869,15 +1107,44 @@ function moveQix(state: CleaveState, dt: number, rng: Rng): void {
     return grid[index(cx, cy)] !== CLAIMED
   }
 
+  const exposed = state.phase === 'play' && state.player.drawing && state.trail.length >= 4
+
   for (const q of state.qix) {
-    q.turnTimer -= dt
-    if (q.turnTimer <= 0) {
-      q.heading += rng.range(-1.2, 1.2)
-      q.turnTimer = rng.range(0.3, 1.1)
+    q.bounceLock = Math.max(0, q.bounceLock - dt)
+
+    if (exposed) {
+      const target = nearestLinePoint(state, q)
+      q.targetX = target.x
+      q.targetY = target.y
+      const lenFactor = Math.max(0, Math.min(1, (state.trail.length - 8) / 18))
+      const timeFactor = Math.max(0, Math.min(1, (state.cutTime - 0.65) / 1.7))
+      const proxFactor = Math.max(0, Math.min(1, 1 - (target.dist - 4) / 18))
+      const rawAlert = Math.max(lenFactor, timeFactor) * (0.48 + 0.52 * proxFactor)
+        + (lenFactor > 0.45 ? 0.35 : 0)
+      const want = Math.max(0, Math.min(1, rawAlert))
+      q.alert += (want - q.alert) * Math.min(1, dt * 4.5)
+    } else {
+      q.alert = Math.max(0, q.alert - dt * 2.5)
     }
 
-    const vx = Math.cos(q.heading) * q.speed
-    const vy = Math.sin(q.heading) * q.speed
+    q.turnTimer -= dt
+    if (q.turnTimer <= 0) {
+      // Calm patrol wanders widely; an alerted jellyfish stays focused on the line.
+      const wander = 1.15 * (1 - q.alert * 0.7)
+      q.heading += rng.range(-wander, wander)
+      q.turnTimer = rng.range(0.32, 1.05)
+    }
+
+    if (exposed && q.alert > 0.1 && q.bounceLock <= 0 && q.speed > 0) {
+      const desired = Math.atan2(q.targetY - q.y, q.targetX - q.x)
+      const diff = wrapAngle(desired - q.heading)
+      const maxTurn = q.alert * (2.8 + (state.level - 1) * 0.25) * dt
+      q.heading += Math.max(-maxTurn, Math.min(maxTurn, diff))
+    }
+
+    const activeSpeed = q.speed * (1 + q.alert * 0.42)
+    const vx = Math.cos(q.heading) * activeSpeed
+    const vy = Math.sin(q.heading) * activeSpeed
     let blockedX = false
     let blockedY = false
 
@@ -901,8 +1168,14 @@ function moveQix(state: CleaveState, dt: number, rng: Rng): void {
     if (clearY(ny)) q.y = ny
     else blockedY = true
 
-    if (blockedX) q.heading = Math.PI - q.heading
-    if (blockedY) q.heading = -q.heading
+    if (blockedX) {
+      q.heading = Math.PI - q.heading
+      q.bounceLock = 0.2
+    }
+    if (blockedY) {
+      q.heading = -q.heading
+      q.bounceLock = 0.2
+    }
   }
 }
 

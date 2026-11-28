@@ -62,27 +62,33 @@ score screen.
 
 Modes: **EXPEDITION**, and **DAILY** (everyone flies the same caverns).
 
-### CLEAVE — *draw a line, claim the screen*
-Qix, kept simple. The outer ring is land. Step off it and you draw a line through
-the open field, moving on your own like a snake — you can steer but not stop.
-Reach land again and every pocket without a Qix in it fills with colour. Claim
-75% to clear the level.
+### CLEAVE — *sail out, claim the lagoon*
+Qix in a sunlit coral lagoon, built portrait-first for a phone. The outer ring
+is warm sandbar. Swipe or step off it and your little skiff casts a buoy rope
+across open water, moving on its own like a snake — you steer but cannot stop.
+Reach shore again and every open pocket without a jellyfish fills with sand.
+Claim 75% to clear the reef.
 
-Lose a life if the Qix touches your unfinished line, if you run into your own
-line, or if a Sparx catches you on the land. That is the whole rulebook.
+Lose a boat if a jellyfish snips your unfinished line, if you cross your own
+line, or if a reef crab catches you on the sandbar. Long exposed lines make the
+jellyfish lock on and accelerate toward your rope, so reckless full-board dives
+and mindless mashing get cut down quickly — while a live golden cut preview (and
+a red `×` warning if straight ahead hits your own line) lets you read the
+geometry as you steer.
 
-The greed is in the scoring: a cut pays roughly the *square* of its size, so one
-bold 20% slice beats ten timid 2% ones. Gems in the field pay when you claim the
-cell they sit on, and a Qix fenced into a small enough pocket is captured —
-capture the last one and the whole board fills. SURGE (hold SPACE) nearly doubles
-your speed from a meter that refills when you let go, for outrunning a Qix to
-the coast.
+Deliberate, tidy cuts win the score: size tiers climb from ×1 up to a capped
+×2.8 (with diminishing return past 30%), and clean cuts of 5%+ with three turns
+or fewer earn a +20% bonus and chain a streak multiplier up to ×2.25. Pearls
+pay when you claim their water, close-call escapes pay a bonus, and cornering a
+jellyfish into a small pocket (it sweats in panic) captures it — capture the
+last one and the whole lagoon fills. SURGE (hold SPACE or the bottom-right
+thumb button) boosts speed by 70% to beat a chasing jellyfish back to shore.
 
-From level 2, Sparx hunt you across the land. They cannot enter the field, so
-while you draw they go and wait where you left — come back somewhere else. Level
-4 adds a second Qix and level 7 a third.
+From reef 2, snappy reef crabs patrol the shore and boardwalks and wait where
+you launched — so land somewhere else. Reef 4 adds a second jellyfish and reef
+7 a third.
 
-Modes: **ARCADE**, and **DAILY** (everyone plays the same boards).
+Modes: **ARCADE**, and **DAILY** (everyone plays the same lagoons).
 
 ### WADDLE — *bring the ducklings home*
 Frogger, with a family. Mama Duck lives in the pond at the bottom; her five
