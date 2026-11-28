@@ -117,11 +117,23 @@ ducklings that wave when Mama comes close.
 Modes: **ARCADE**, and **DAILY** (everyone gets the same traffic).
 
 ### BALLAST — *the stone is where the money is*
-You sink through a drowned cathedral. Sideways gravity pulls you toward one wall;
-SPACE flips which. Riding close to the masonry compounds a multiplier, and
-flipping resets it — so every second the question is *bank it, or hold one more
-beat*. Two flips inside 150 ms count as one, letting you nudge your line without
-losing the multiplier, at the cost of a genuinely tight window.
+You sink through a drowned cathedral. Each run holds at the surface until your
+first tap, click, or SPACE press, then opens gently (short spurs and light pull
+for the first ~245 m) before sideways gravity and corbel spurs ramp to full
+strength by 480 m. Sideways gravity pulls you toward one wall; SPACE, click, or
+tapping anywhere flips which. Riding close to the masonry compounds a
+multiplier, and flipping resets it — so every second the question is *bank it,
+or hold one more beat*. Two flips inside 150 ms count as one, telegraphed by a
+closing amber arc around the bell, letting you nudge your line without losing
+the multiplier. Deeper down, narrow pointed arches, off-line votive censers
+(wall-alcove detours or high-payout pockets tucked beneath a spur's lower arch),
+and deep-shaft chapters in a shuffled order per run (narrowing Choir naves,
+strong lateral undertow currents, and lantern-only abyssal stretches) shift the
+rhythm. On impact, the deterministic sim replays the last second to find the
+latest flip that would have cleared, drawing the counterfactual safe arc during
+the epitaph beat and reporting actionable timing in the recap.
+
+Modes: **DESCENT**, and **DAILY** (everyone descends the same cathedral).
 
 ## Running it
 
@@ -129,7 +141,7 @@ losing the multiplier, at the cost of a genuinely tight window.
 npm install
 npm run dev      # http://localhost:5173/arcade/
 npm run build    # typecheck + production build
-npm test         # 190 tests
+npm test         # 204 tests
 ```
 
 Deployed to GitHub Pages from `main` (see `.github/workflows/deploy.yml`), which
@@ -209,7 +221,7 @@ Shared foundations, all decided by measurement rather than taste:
 
 ## Tests
 
-190 tests. The game rules run as pure simulations in Node; the touch controls and
+204 tests. The game rules run as pure simulations in Node; the touch controls and
 initials entry run under jsdom.
 
 Beyond the usual unit coverage, several tests exist to catch the failures that

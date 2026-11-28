@@ -120,23 +120,25 @@ export const GAMES: GameDefinition[] = [
     accent: '#7cf5c0',
     modes: [
       { id: 'standard', name: 'DESCENT', description: 'Sink. Ride the masonry. Do not touch it.' },
+      { id: 'daily', name: 'DAILY', description: "Today's cathedral, the same shaft for everyone." },
     ],
     touchKeys: ['space'],
     actionLabel: 'FLIP',
     briefing: {
       story: 'A diving bell sinking through a drowned cathedral. Gravity pulls you sideways into one wall, and the only thing you can do is choose which wall.',
-      goal: 'Sink as deep as you can while riding as close to the masonry as you dare.',
+      goal: 'Sink as deep as you can while riding as close to the masonry as you dare. Deeper down, pointed arches, off-line censers, narrowed naves, lateral undertows and lantern-only abyssal stretches change the pace.',
       ends: 'You touch the stone. That is the only way to lose.',
       scoring: [
         'Every metre banks 1 point, wherever you are.',
         'Flying close to stone banks far more, scaled by how close you are and by your multiplier.',
         'The multiplier climbs only inside the earning band near a wall. The middle of the shaft earns almost nothing.',
+        'Glowing votive censers sit off the safe line: wall-alcove censers pay 155 × multiplier (+0.45×), and tight under-spur censers pay 135 × multiplier (+0.4×) for hooking back beneath a spur after clearing its tip.',
         'Flipping resets the multiplier to ×1 — that is what a flip costs.',
       ],
       controls: [
-        { keys: 'SPACE / click', touchKeys: 'TAP ANYWHERE', action: 'Flip which wall gravity pulls you toward. Gravity accelerates, so a flip takes time to bite.' },
+        { keys: 'SPACE / click', touchKeys: 'TAP ANYWHERE', action: 'First press releases the bell from the surface. After that, each press flips which wall gravity pulls you toward — gravity accelerates, so flips take room to bite.' },
       ],
-      tip: 'Two flips inside about 150ms count as one, so the multiplier survives. It is a tight window, and it lets you adjust your line without paying for it.',
+      tip: 'When you flip off a wall, an amber arc around the bell counts down 150ms — tap again before it closes to nudge your line and keep your multiplier.',
     },
     load: () => import('../games/ballast/index.ts'),
   },
