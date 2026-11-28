@@ -113,13 +113,11 @@ export function InitialsEntry({ score, onSubmit, touch, initial, armed = true }:
             )
           })}
         </div>
-        {touch ? (
-          <button type="button" className="overlay-button is-primary" onClick={commit}>
-            CONFIRM
-          </button>
-        ) : (
-          <p className="overlay-hint">↑↓ letter · ←→ position · SPACE confirm</p>
-        )}
+        {/* Clickable on every device: a mouse-only desktop player has no other way out. */}
+        <button type="button" className="overlay-button is-primary" onClick={commit}>
+          CONFIRM
+        </button>
+        {!touch && <p className="overlay-hint">↑↓ letter · ←→ position · SPACE confirm</p>}
       </div>
     </div>
   )
