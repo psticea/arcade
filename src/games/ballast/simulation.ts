@@ -29,12 +29,12 @@ export const PLAYER_RADIUS = 3
 export const WALL_MARGIN = 6
 
 /** Gentle opening pull that ramps smoothly to full lateral gravity over OPENING_DEPTH. */
-export const BASE_LATERAL_GRAVITY = 66
+export const BASE_LATERAL_GRAVITY = 42
 export const LATERAL_GRAVITY = 120
-export const OPENING_DEPTH = 500
+export const OPENING_DEPTH = 460
 export const MAX_LATERAL_SPEED = 52
-export const BASE_SINK_SPEED = 22
-export const SINK_ACCELERATION = 0.36
+export const BASE_SINK_SPEED = 20
+export const SINK_ACCELERATION = 0.38
 export const MAX_SINK_SPEED = 58
 
 /** Two flips inside this window count as one, preserving the multiplier. */
@@ -45,24 +45,32 @@ export const MULTIPLIER_SOFT_CAP = 8
 export const PROXIMITY_BAND = 22
 
 export const OBSTACLE_SPACING = 54
-export const OPENING_EXTRA_SPACING = 12
-export const FIRST_OBSTACLE_DEPTH = 78
+export const OPENING_EXTRA_SPACING = 24
+export const FIRST_OBSTACLE_DEPTH = 102
 export const MAX_SAME_WALL_RUN = 2
 
 /**
- * Opening teeth start shorter so a beginner can feel the swing before being
- * forced across the centre. Once past OPENING_DEPTH, teeth always reach past
- * the centre line so sitting in the middle is never a risk-free ride.
+ * Opening teeth start genuinely short (35–39 for the first 2–3 spurs) so a
+ * beginner with human reaction delay gets a 10s+ runway. Past OPENING_DEPTH,
+ * teeth always reach past the centre line so sitting in the middle is never free.
  */
-export const EARLY_MIN_REACH = 40
+export const EARLY_MIN_REACH = 35
 export const MIN_REACH = 54
 export const MAX_REACH = 60
 
-export const ARCH_UNLOCK_DEPTH = 220
-export const SHRINE_UNLOCK_DEPTH = 140
-export const SHRINE_PICKUP_RADIUS = 7.5
-export const SHRINE_BASE_BONUS = 150
-export const SHRINE_MULTIPLIER_BOOST = 0.65
+export const ARCH_UNLOCK_DEPTH = 260
+export const SHRINE_UNLOCK_DEPTH = 175
+export const SHRINE_TIGHT_OFFSET = 6.0
+export const SHRINE_TIGHT_RADIUS = 5.0
+export const SHRINE_TIGHT_BONUS = 230
+export const SHRINE_TIGHT_MULT = 0.85
+export const SHRINE_ALCOVE_OFFSET = 9.5
+export const SHRINE_ALCOVE_RADIUS = 6.2
+export const SHRINE_ALCOVE_BONUS = 180
+export const SHRINE_ALCOVE_MULT = 0.65
+export const SHRINE_PICKUP_RADIUS = SHRINE_TIGHT_RADIUS
+export const SHRINE_BASE_BONUS = SHRINE_TIGHT_BONUS
+export const SHRINE_MULTIPLIER_BOOST = SHRINE_TIGHT_MULT
 
 export type ObstacleKind = 'tooth' | 'arch'
 
@@ -78,21 +86,25 @@ export interface Obstacle {
   oppositeReach?: number
 }
 
+export type ShrineTier = 'tight' | 'alcove'
+
 /**
- * A hanging votive censer suspended off a stone spur's lower shoulder.
- *
- * Sitting just outside the masonry inside the earning band, it visually
- * teaches "skim the stone" and rewards threading a tight line around a spur.
+ * A hanging votive censer placed off the default safe line so claiming one is
+ * an intentional risk/reward choice: either tucked tight under a spur haunch
+ * (`tight`, high reward) or recessed against the opposite wall (`alcove`, detour).
  */
 export interface Shrine {
   /** World x in shaft units (0..SHAFT_WIDTH). */
   x: number
   depth: number
-  /** Where its chain anchors on the overhanging spur. */
+  /** Where its chain anchors on the spur or opposite wall. */
   anchorX: number
   anchorDepth: number
   side: 'left' | 'right'
   radius: number
+  tier: ShrineTier
+  bonusBase: number
+  multBoost: number
   claimed: boolean
 }
 
@@ -112,16 +124,22 @@ export interface DeathInfo {
   gravity: number
   /** Where the bell's lateral momentum would have come to rest under braking. */
   stoppingX: number
+  /** Seconds of braking needed to arrest lateral velocity at impact. */
+  brakeTime: number
+  /** Extra metres of vertical descent required to arrest that lateral drift. */
+  neededDepth: number
   hitSide: 'left' | 'right'
   hitKind: 'wall' | 'tooth' | 'arch'
   cause: DeathCause
   multiplierAtDeath: number
 }
 
-/** Lateral gravity ramps smoothly over the first OPENING_DEPTH metres. */
+/** Lateral gravity ramps gently across the first ~200 m, then reaches full pull by OPENING_DEPTH. */
 export function lateralGravityAt(depth: number): number {
-  const t = clamp(depth / OPENING_DEPTH, 0, 1)
-  const smooth = t * t * (3 - 2 * t)
+  if (depth >= OPENING_DEPTH) return LATERAL_GRAVITY
+  if (depth <= 0) return BASE_LATERAL_GRAVITY
+  const t = depth / OPENING_DEPTH
+  const smooth = t * t * (2.2 - 1.2 * t)
   return BASE_LATERAL_GRAVITY + smooth * (LATERAL_GRAVITY - BASE_LATERAL_GRAVITY)
 }
 
@@ -280,7 +298,6 @@ export function generateTo(state: BallastState, depth: number, rng: Rng): void {
       : state.generatedTo + spacing + rng.range(-2, 10)
 
     const prev = state.obstacles[state.obstacles.length - 1]
-    const depthOpening = clamp(next / OPENING_DEPTH, 0, 1)
 
     // Decide whether this formation is a pointed arch gate. Never place two
     // arches consecutively or before the transept unlocks.
@@ -308,12 +325,18 @@ export function generateTo(state: BallastState, depth: number, rng: Rng): void {
 
       let reach: number
       if (next < OPENING_DEPTH) {
-        // Starts at 40 on the very first tooth so beginners have a gentle
-        // runway, crosses the centre line around ~220m so centre-sitting is
-        // never a free ride, and reaches full MIN_REACH (54) by 500m.
-        const curve = Math.pow(depthOpening, 0.65)
-        const base = EARLY_MIN_REACH + curve * (MIN_REACH - EARLY_MIN_REACH)
-        reach = clamp(base + rng.range(-1.2, 1.2), EARLY_MIN_REACH, MIN_REACH)
+        // First 2-3 spurs (under ~225 m) stay around 35-39 so reactive players
+        // survive 10s+; then reach rises cleanly to full MIN_REACH (54) by 460 m
+        // so sitting in the centre is cut off around ~315 m.
+        if (next < 225) {
+          const earlyT = clamp((next - FIRST_OBSTACLE_DEPTH) / (225 - FIRST_OBSTACLE_DEPTH), 0, 1)
+          const base = 35 + earlyT * 4.0
+          reach = clamp(base + rng.range(-0.8, 0.8), EARLY_MIN_REACH, 40)
+        } else {
+          const midT = clamp((next - 225) / (OPENING_DEPTH - 225), 0, 1)
+          const base = 40.5 + Math.pow(midT, 0.82) * (MIN_REACH - 40.5)
+          reach = clamp(base + rng.range(-1.2, 1.2), 40, MIN_REACH)
+        }
       } else {
         const deepDifficulty = clamp((next - OPENING_DEPTH) / 2400, 0, 1)
         const base = MIN_REACH + deepDifficulty * (MAX_REACH - MIN_REACH)
@@ -336,33 +359,61 @@ export function generateTo(state: BallastState, depth: number, rng: Rng): void {
     state.obstacles.push(obstacle)
     state.generatedTo = obstacle.depth
 
-    // Offer an optional hanging votive censer suspended off the tip/haunch of a
-    // spur, pulling skilled players into the tight earning line around stone.
+    // Offer optional off-line votive censers so claiming one is a real decision:
+    // either tucked very tight under a spur haunch (high risk, high reward) or
+    // recessed along the opposite outer wall (detour risk, solid reward).
     state.sinceShrine += 1
     if (
       obstacle.kind === 'tooth'
       && obstacle.depth >= SHRINE_UNLOCK_DEPTH
       && state.sinceShrine >= 2
-      && rng.chance(state.sinceShrine >= 4 ? 0.78 : 0.48)
+      && rng.chance(state.sinceShrine >= 4 ? 0.78 : 0.5)
     ) {
-      const tipOffset = 8.5
-      const censerX = obstacle.side === 'left'
-        ? obstacle.reach + tipOffset
-        : SHAFT_WIDTH - obstacle.reach - tipOffset
-      const anchorX = obstacle.side === 'left'
-        ? obstacle.reach - 2
-        : SHAFT_WIDTH - obstacle.reach + 2
-      if (censerX > PLAYER_RADIUS + 6 && censerX < SHAFT_WIDTH - PLAYER_RADIUS - 6) {
+      const oppSide: 'left' | 'right' = obstacle.side === 'left' ? 'right' : 'left'
+      const alcoveClear = !prev || (
+        prev.side !== oppSide
+        && (!prev.oppositeReach || obstacle.depth - prev.depth > prev.height + 22)
+      )
+      const wantAlcove = alcoveClear && rng.chance(0.55)
+
+      if (wantAlcove) {
+        const wallX = oppSide === 'left' ? 0 : SHAFT_WIDTH
+        const censerX = oppSide === 'left' ? SHRINE_ALCOVE_OFFSET : SHAFT_WIDTH - SHRINE_ALCOVE_OFFSET
         state.shrines.push({
           x: censerX,
-          depth: obstacle.depth + obstacle.height * 0.45,
-          anchorX,
-          anchorDepth: obstacle.depth + obstacle.height * 0.15,
-          side: obstacle.side,
-          radius: SHRINE_PICKUP_RADIUS,
+          depth: obstacle.depth + rng.range(-2, 4),
+          anchorX: wallX,
+          anchorDepth: obstacle.depth - 7,
+          side: oppSide,
+          radius: SHRINE_ALCOVE_RADIUS,
+          tier: 'alcove',
+          bonusBase: SHRINE_ALCOVE_BONUS,
+          multBoost: SHRINE_ALCOVE_MULT,
           claimed: false,
         })
         state.sinceShrine = 0
+      } else {
+        const censerX = obstacle.side === 'left'
+          ? obstacle.reach + SHRINE_TIGHT_OFFSET
+          : SHAFT_WIDTH - obstacle.reach - SHRINE_TIGHT_OFFSET
+        const anchorX = obstacle.side === 'left'
+          ? obstacle.reach - 1.5
+          : SHAFT_WIDTH - obstacle.reach + 1.5
+        if (censerX > PLAYER_RADIUS + 5 && censerX < SHAFT_WIDTH - PLAYER_RADIUS - 5) {
+          state.shrines.push({
+            x: censerX,
+            depth: obstacle.depth + obstacle.height * 0.52,
+            anchorX,
+            anchorDepth: obstacle.depth + obstacle.height * 0.16,
+            side: obstacle.side,
+            radius: SHRINE_TIGHT_RADIUS,
+            tier: 'tight',
+            bonusBase: SHRINE_TIGHT_BONUS,
+            multBoost: SHRINE_TIGHT_MULT,
+            claimed: false,
+          })
+          state.sinceShrine = 0
+        }
       }
     }
   }
@@ -539,8 +590,8 @@ function checkShrines(state: BallastState, events: BallastEvents): void {
     if (dx * dx + dd * dd <= shrine.radius * shrine.radius) {
       shrine.claimed = true
       state.shrinesClaimed += 1
-      state.multiplier += SHRINE_MULTIPLIER_BOOST
-      const bonus = Math.round(SHRINE_BASE_BONUS * effectiveMultiplier(state))
+      state.multiplier += shrine.multBoost
+      const bonus = Math.round(shrine.bonusBase * effectiveMultiplier(state))
       state.score += bonus
       events.shrineClaimed = {
         x: shrine.x,
@@ -562,6 +613,9 @@ function diagnoseDeath(
     -24,
     SHAFT_WIDTH + 24,
   )
+  const closingSpeed = Math.abs(state.vx)
+  const brakeTime = closingSpeed / Math.max(1, gravity)
+  const neededDepth = Math.max(2, Math.round(state.sinkSpeed * brakeTime))
   const flippedAway = (hitSide === 'left' && state.pull === 'right')
     || (hitSide === 'right' && state.pull === 'left')
   const mult = effectiveMultiplier(state)
@@ -569,7 +623,7 @@ function diagnoseDeath(
   let cause: DeathCause
   if (hitKind === 'arch') {
     cause = 'arch_clipped'
-  } else if (mult >= 2.2 && Math.abs(state.vx) < 22) {
+  } else if (mult >= 2.2 && closingSpeed < 22) {
     cause = 'rode_too_tight'
   } else if (flippedAway) {
     cause = hitKind === 'wall' ? 'wall_late_flip' : 'tooth_late_flip'
@@ -584,6 +638,8 @@ function diagnoseDeath(
     pull: state.pull,
     gravity,
     stoppingX,
+    brakeTime,
+    neededDepth,
     hitSide,
     hitKind,
     cause,
@@ -591,32 +647,34 @@ function diagnoseDeath(
   }
 }
 
-/** Specific, actionable end-of-run sentence naming what happened and what to try next. */
+/** Specific, quantitative end-of-run sentence naming what happened and how much room was needed. */
 export function summaryFor(state: BallastState): string {
   const depth = Math.floor(state.depth)
   const best = `Best hold x${state.bestMultiplier.toFixed(1)}`
-  const shrineSuffix = state.shrinesClaimed > 0
-    ? `, ${state.shrinesClaimed} ${state.shrinesClaimed === 1 ? 'shrine' : 'shrines'}`
+  const censerSuffix = state.shrinesClaimed > 0
+    ? `, ${state.shrinesClaimed} ${state.shrinesClaimed === 1 ? 'censer' : 'censers'}`
     : ''
-  const tail = `${best}${shrineSuffix}.`
+  const tail = `${best}${censerSuffix}.`
 
   const death = state.death
   if (!death) {
     return `${depth}m descended — ${tail}`
   }
+  const lateSec = Math.max(0.1, death.brakeTime).toFixed(1)
+  const extraM = death.neededDepth
   switch (death.cause) {
     case 'wall_no_flip':
-      return `Pulled into the ${death.hitSide} wall at ${depth}m — flip earlier before sideways speed builds. ${tail}`
+      return `Pulled into the ${death.hitSide} wall at ${depth}m without flipping — flip ~${lateSec}s earlier (${extraM}m sooner) before drift builds. ${tail}`
     case 'wall_late_flip':
-      return `Flipped too late for the ${death.hitSide} wall at ${depth}m — gravity needs room to brake your drift. ${tail}`
+      return `Flipped ~${lateSec}s too late for the ${death.hitSide} wall at ${depth}m — your path needed ${extraM}m more to brake. ${tail}`
     case 'tooth_late_flip':
-      return `Flipped too late to clear the spur at ${depth}m — flip a beat sooner to reverse your arc. ${tail}`
+      return `Flipped ~${lateSec}s too late for the spur at ${depth}m — your path needed ${extraM}m more depth to clear it. ${tail}`
     case 'tooth_into_stone':
-      return `Drifted into the spur at ${depth}m — flip early when stone rises ahead. ${tail}`
+      return `Drifted into the spur at ${depth}m — flip ~${lateSec}s earlier (${extraM}m ahead) when stone rises. ${tail}`
     case 'rode_too_tight':
-      return `Rode too tight on a x${death.multiplierAtDeath.toFixed(1)} line at ${depth}m — bank the hold a beat earlier. ${tail}`
+      return `Rode too tight on a x${death.multiplierAtDeath.toFixed(1)} line at ${depth}m (${extraM}m short of braking room) — bank it a beat sooner. ${tail}`
     case 'arch_clipped':
-      return `Clipped the arch pier at ${depth}m — line up the gap before entering the gate. ${tail}`
+      return `Clipped the arch pier at ${depth}m — line up ~${lateSec}s earlier (${extraM}m ahead) to centre the gate. ${tail}`
   }
 }
 

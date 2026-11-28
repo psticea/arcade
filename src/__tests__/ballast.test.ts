@@ -66,10 +66,11 @@ describe('BALLAST generation', () => {
     expect(mean(deepReaches)).toBeGreaterThan(54)
   })
 
-  it('introduces pointed arches and votive shrines as depth grows', () => {
+  it('introduces pointed arches and both off-line censer tiers as depth grows', () => {
     let arches = 0
-    let shrines = 0
-    for (let seed = 0; seed < 12; seed++) {
+    let tightCensers = 0
+    let alcoveCensers = 0
+    for (let seed = 0; seed < 16; seed++) {
       const state = liveState(seed)
       generateTo(state, 2000, createRng(seed + 4))
       for (const o of state.obstacles) {
@@ -81,11 +82,13 @@ describe('BALLAST generation', () => {
       }
       for (const s of state.shrines) {
         expect(s.depth).toBeGreaterThanOrEqual(SHRINE_UNLOCK_DEPTH - 5)
-        shrines += 1
+        if (s.tier === 'tight') tightCensers += 1
+        else alcoveCensers += 1
       }
     }
     expect(arches).toBeGreaterThan(20)
-    expect(shrines).toBeGreaterThan(20)
+    expect(tightCensers).toBeGreaterThan(10)
+    expect(alcoveCensers).toBeGreaterThan(10)
   })
 
   it('never lets one wall run clear for too long', () => {
@@ -241,16 +244,22 @@ describe('BALLAST start hold and physics', () => {
     expect(state.sinkSpeed).toBeLessThanOrEqual(62)
   })
 
-  it('contact with stone ends the run and records a specific death diagnosis', () => {
+  it('contact with stone ends the run and records a quantitative death diagnosis', () => {
     const state = liveState(6)
     state.x = PLAYER_RADIUS - 1
     state.pull = 'right'
     state.vx = -30
+    state.shrinesClaimed = 2
     const events = step(state, { flip: false }, DT, createRng(1))
     expect(events.died).toBe(true)
     expect(state.alive).toBe(false)
     expect(state.death?.cause).toBe('wall_late_flip')
-    expect(summaryFor(state)).toMatch(/Flipped too late/i)
+    expect(state.death?.brakeTime).toBeGreaterThan(0.2)
+    expect(state.death?.neededDepth).toBeGreaterThan(2)
+    const recap = summaryFor(state)
+    expect(recap).toMatch(/Flipped ~\d+\.\ds too late/i)
+    expect(recap).toMatch(/needed \d+m more/i)
+    expect(recap).toMatch(/2 censers/i)
   })
 
   it('diagnoses riding too tight separately from late flips', () => {
@@ -339,7 +348,7 @@ describe('BALLAST tooth, arch and shrine mechanics', () => {
     expect(distanceToStone(state)).toBeLessThan(0)
   })
 
-  it('claiming a votive censer shrine awards bonus score and multiplier', () => {
+  it('claiming a votive censer awards tier-scaled bonus score and multiplier', () => {
     const state = liveState(42)
     state.obstacles = []
     state.generatedTo = 1e9
@@ -347,15 +356,16 @@ describe('BALLAST tooth, arch and shrine mechanics', () => {
     state.x = 64
     state.vx = 0
     state.shrines = [{
-      x: 64, depth: 300, anchorX: 54, anchorDepth: 294, side: 'left', radius: 10, claimed: false,
+      x: 64, depth: 300, anchorX: 54, anchorDepth: 294, side: 'left',
+      radius: 5.5, tier: 'tight', bonusBase: 230, multBoost: 0.85, claimed: false,
     }]
     const beforeScore = state.score
     const beforeMult = state.multiplier
     const events = step(state, { flip: false }, DT, createRng(1))
     expect(events.shrineClaimed).toBeDefined()
     expect(state.shrinesClaimed).toBe(1)
-    expect(state.multiplier).toBeGreaterThan(beforeMult + 0.5)
-    expect(state.score).toBeGreaterThan(beforeScore + 100)
+    expect(state.multiplier).toBeGreaterThan(beforeMult + 0.8)
+    expect(state.score).toBeGreaterThan(beforeScore + 200)
   })
 })
 
@@ -619,5 +629,98 @@ describe('BALLAST balance — no policy may dominate', () => {
       expect(playMargin(margin, 0, 400).alive).toBe(false)
     }
     expect(playPilot(centrePilot(), 0, 400).alive).toBe(false)
+  })
+
+  it('gives a reactive beginner with 280 ms input latency a ~10 s+ opening', () => {
+    const times: number[] = []
+    for (let seed = 0; seed < 30; seed++) {
+      const noise = createRng(seed + 5000)
+      let since = 0
+      const queue: { t: number }[] = []
+      const beginner: Pilot = (state, dt) => {
+        for (const q of queue) q.t -= dt
+        while (queue.length && queue[0]!.t <= 0) {
+          queue.shift()
+          since = 0
+          return true
+        }
+        since += dt
+        if (since < 0.15) return false
+        since = 0
+        const next = nextObstacle(state)
+        let target = SHAFT_WIDTH / 2
+        if (next) {
+          const chan = obstacleChannel(next)
+          target = next.kind === 'arch'
+            ? (chan.left + chan.right) / 2
+            : next.side === 'left'
+              ? Math.min(SHAFT_WIDTH - PLAYER_RADIUS, chan.left + PLAYER_RADIUS + 16)
+              : Math.max(PLAYER_RADIUS, chan.right - PLAYER_RADIUS - 16)
+        }
+        const g = lateralGravityAt(state.depth)
+        const px = state.x + noise.range(-8, 8)
+        const stop = px + Math.sign(state.vx) * (state.vx * state.vx) / (2 * g)
+        const want = (state.pull === 'right' && stop > target) || (state.pull === 'left' && stop < target)
+        if (want && !queue.length) queue.push({ t: 0.28 })
+        return false
+      }
+      times.push(playPilot(beginner, seed, 60).elapsed)
+    }
+    times.sort((a, b) => a - b)
+    const median = times[Math.floor(times.length / 2)]!
+    expect(median).toBeGreaterThanOrEqual(10)
+  })
+
+  it('keeps balanced beating greedy and cautious under 200 ms human lead latency', () => {
+    const makeAnticipating = (margin: number, seed: number): Pilot => {
+      const rng = createRng(seed + 7000)
+      let since = 0
+      let pending = -1
+      return (state, dt) => {
+        if (pending >= 0) {
+          pending -= dt
+          if (pending < 0) {
+            pending = -1
+            since = 0
+            return true
+          }
+        }
+        since += dt
+        if (since < 0.05 || pending >= 0) return false
+        since = 0
+        const next = nextObstacle(state)
+        let target = SHAFT_WIDTH / 2
+        if (next) {
+          const chan = obstacleChannel(next)
+          if (next.kind === 'arch') {
+            const sl = chan.left + PLAYER_RADIUS
+            const sr = chan.right - PLAYER_RADIUS
+            const mid = (sl + sr) / 2
+            target = next.side === 'left' ? Math.min(mid, sl + margin) : Math.max(mid, sr - margin)
+          } else {
+            target = next.side === 'left'
+              ? Math.min(SHAFT_WIDTH - PLAYER_RADIUS, chan.left + PLAYER_RADIUS + margin)
+              : Math.max(PLAYER_RADIUS, chan.right - PLAYER_RADIUS - margin)
+          }
+        }
+        const g = lateralGravityAt(state.depth)
+        const dir = state.pull === 'right' ? 1 : -1
+        const vx = Math.max(-52, Math.min(52, state.vx + dir * g * 0.2))
+        const x = state.x + ((state.vx + vx) / 2) * 0.2 + rng.range(-4, 4)
+        const stop = x + Math.sign(vx) * (vx * vx) / (2 * g)
+        const want = (state.pull === 'right' && stop > target) || (state.pull === 'left' && stop < target)
+        if (want) pending = Math.max(0, 0.2 + rng.range(-0.06, 0.06))
+        return false
+      }
+    }
+
+    const avg = (margin: number) => {
+      let total = 0
+      for (let s = 0; s < 30; s++) total += playPilot(makeAnticipating(margin, s), s, 120).score
+      return total / 30
+    }
+    const balanced = avg(8)
+    expect(balanced).toBeGreaterThan(avg(5))
+    expect(balanced).toBeGreaterThan(avg(16))
   })
 })

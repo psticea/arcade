@@ -186,12 +186,8 @@ function bakeChapel(rng: Rng): HTMLCanvasElement {
 }
 
 /**
- * Bake the ashlar into a tiling greyscale texture.
- *
- * Blitting one prepared tile and compositing it with `overlay` costs two draw
- * calls per wall, where drawing several hundred individual blocks every frame
- * would not fit the budget on a mid-range phone. Greyscale is deliberate: the
- * tile carries only luminance, so the depth ramp keeps full control of hue.
+ * Bake the ashlar relief into a tiling translucent texture so walls can composite
+ * with fast `source-over` instead of expensive per-pixel `overlay` blending.
  */
 export function createStoneTexture(rng: Rng): StoneTexture {
   const canvas = document.createElement('canvas')
@@ -203,13 +199,8 @@ export function createStoneTexture(rng: Rng): StoneTexture {
   const rows = TILE_UNITS_H / COURSE
   const rowPx = TILE_PX_H / rows
 
-  ctx.fillStyle = '#808080'
-  ctx.fillRect(0, 0, TILE_PX_W, TILE_PX_H)
-
   for (let row = 0; row < rows; row++) {
     const y = row * rowPx
-    // Alternating block counts give a running bond without any wrap seam:
-    // every row still starts and ends exactly on the tile edge.
     const count = row % 2 === 0 ? 5 : 6
     const boundaries: number[] = [0]
     for (let i = 1; i < count; i++) {
@@ -220,34 +211,33 @@ export function createStoneTexture(rng: Rng): StoneTexture {
     for (let i = 0; i < count; i++) {
       const x0 = boundaries[i] ?? 0
       const x1 = boundaries[i + 1] ?? TILE_PX_W
-      const tone = 0.44 + rng.next() * 0.17
-      // A handful of blocks are water-stained much darker; they are what stops
-      // the wall reading as a repeated pattern.
-      const stained = rng.chance(0.09) ? -0.13 : 0
-      const grey = Math.round((tone + stained) * 255)
-      ctx.fillStyle = `rgb(${grey},${grey},${grey})`
+      const delta = (rng.next() - 0.5) * 0.18 + (rng.chance(0.09) ? -0.14 : 0)
+      if (delta >= 0) {
+        ctx.fillStyle = `rgba(255,255,255,${(delta * 0.85).toFixed(3)})`
+      } else {
+        ctx.fillStyle = `rgba(0,0,0,${(-delta * 1.1).toFixed(3)})`
+      }
       ctx.fillRect(x0, y, x1 - x0, rowPx)
 
       // The lit lip along the top arris of each block, and the shadow it casts
-      // into the joint below it.
-      ctx.fillStyle = `rgba(255,255,255,${0.1 + rng.next() * 0.12})`
+      // into the mortar joint below it.
+      ctx.fillStyle = `rgba(255,255,255,${(0.08 + rng.next() * 0.08).toFixed(3)})`
       ctx.fillRect(x0, y, x1 - x0, Math.max(1, rowPx * 0.08))
-      ctx.fillStyle = 'rgba(0,0,0,0.34)'
+      ctx.fillStyle = 'rgba(0,0,0,0.38)'
       ctx.fillRect(x0, y + rowPx - Math.max(1, rowPx * 0.09), x1 - x0, Math.max(1, rowPx * 0.09))
       ctx.fillRect(x0, y, Math.max(1, TILE_PX_W * 0.004), rowPx)
     }
   }
 
   // Erosion and pitting, wrapped on both axes so the tile stays seamless.
-  ctx.globalCompositeOperation = 'source-over'
-  for (let i = 0; i < 260; i++) {
+  for (let i = 0; i < 200; i++) {
     const x = rng.range(0, TILE_PX_W)
     const y = rng.range(0, TILE_PX_H)
     const r = rng.range(1.5, 11)
     const dark = rng.chance(0.7)
     ctx.fillStyle = dark
-      ? `rgba(0,0,0,${rng.range(0.03, 0.13)})`
-      : `rgba(255,255,255,${rng.range(0.02, 0.07)})`
+      ? `rgba(0,0,0,${rng.range(0.03, 0.11)})`
+      : `rgba(255,255,255,${rng.range(0.02, 0.06)})`
     for (const ox of [-TILE_PX_W, 0, TILE_PX_W]) {
       for (const oy of [-TILE_PX_H, 0, TILE_PX_H]) {
         if (Math.abs(x + ox - TILE_PX_W / 2) > TILE_PX_W || Math.abs(y + oy - TILE_PX_H / 2) > TILE_PX_H) continue
@@ -259,6 +249,108 @@ export function createStoneTexture(rng: Rng): StoneTexture {
   }
 
   return { canvas, unitsWide: TILE_UNITS_W, unitsTall: TILE_UNITS_H }
+}
+
+/**
+ * Cached 1D shade strips updated only when the depth bucket changes (every 16 m).
+ * Eliminates ~30 per-frame `createLinearGradient` allocations across walls and piers.
+ */
+interface ShadeStrips {
+  bucket: number
+  wall: HTMLCanvasElement
+  pierBody: HTMLCanvasElement
+  pierEnd: HTMLCanvasElement
+  cornerBleed: HTMLCanvasElement
+  underShade: HTMLCanvasElement
+}
+
+let shadeStrips: ShadeStrips | undefined
+
+function makeStrip(w: number, h: number): HTMLCanvasElement {
+  const c = document.createElement('canvas')
+  c.width = w
+  c.height = h
+  return c
+}
+
+function getShadeStrips(frame: Frame): ShadeStrips {
+  const bucket = Math.floor(frame.depth / 16)
+  if (shadeStrips && shadeStrips.bucket === bucket) return shadeStrips
+
+  const { palette } = frame
+  const wall = shadeStrips?.wall ?? makeStrip(64, 1)
+  const pierBody = shadeStrips?.pierBody ?? makeStrip(1, 64)
+  const pierEnd = shadeStrips?.pierEnd ?? makeStrip(48, 1)
+  const cornerBleed = shadeStrips?.cornerBleed ?? makeStrip(32, 1)
+  let underShade = shadeStrips?.underShade
+  if (!underShade) {
+    underShade = makeStrip(32, 32)
+    const uctx = underShade.getContext('2d')
+    if (uctx) {
+      const g = uctx.createLinearGradient(0, 0, 0, 32)
+      g.addColorStop(0, 'rgba(0,0,0,0.34)')
+      g.addColorStop(1, 'rgba(0,0,0,0)')
+      uctx.fillStyle = g
+      uctx.fillRect(0, 0, 32, 32)
+      // Feather the outer tip edge horizontally so the drop shadow dissolves
+      // organically into open water with no hard rectangular seam.
+      uctx.globalCompositeOperation = 'destination-in'
+      const h = uctx.createLinearGradient(0, 0, 32, 0)
+      h.addColorStop(0, 'rgba(0,0,0,1)')
+      h.addColorStop(0.72, 'rgba(0,0,0,1)')
+      h.addColorStop(1, 'rgba(0,0,0,0)')
+      uctx.fillStyle = h
+      uctx.fillRect(0, 0, 32, 32)
+      uctx.globalCompositeOperation = 'source-over'
+    }
+  }
+
+  const wctx = wall.getContext('2d')
+  if (wctx) {
+    const g = wctx.createLinearGradient(0, 0, 64, 0)
+    g.addColorStop(0, shade(palette.stone, 0.3))
+    g.addColorStop(0.3, shade(palette.stone, -0.1))
+    g.addColorStop(0.7, shade(palette.stone, -0.5))
+    g.addColorStop(1, css(palette.stoneDark))
+    wctx.fillStyle = g
+    wctx.fillRect(0, 0, 64, 1)
+  }
+
+  const pctx = pierBody.getContext('2d')
+  if (pctx) {
+    const g = pctx.createLinearGradient(0, 0, 0, 64)
+    g.addColorStop(0, shade(palette.stoneLit, -0.42))
+    g.addColorStop(0.09, shade(palette.stone, 0.12))
+    g.addColorStop(0.4, shade(palette.stone, -0.4))
+    g.addColorStop(1, shade(palette.stoneDark, -0.2))
+    pctx.fillStyle = g
+    pctx.fillRect(0, 0, 1, 64)
+  }
+
+  const ectx = pierEnd.getContext('2d')
+  if (ectx) {
+    ectx.clearRect(0, 0, 48, 1)
+    const g = ectx.createLinearGradient(0, 0, 48, 0)
+    g.addColorStop(0, css(palette.stone, 0))
+    g.addColorStop(0.5, shade(palette.stone, -0.25, 0.55))
+    g.addColorStop(0.78, shade(palette.stoneLit, -0.32, 0.88))
+    g.addColorStop(1, shade(palette.stoneLit, -0.55, 0.94))
+    ectx.fillStyle = g
+    ectx.fillRect(0, 0, 48, 1)
+  }
+
+  const cctx = cornerBleed.getContext('2d')
+  if (cctx) {
+    cctx.clearRect(0, 0, 32, 1)
+    const g = cctx.createLinearGradient(0, 0, 32, 0)
+    g.addColorStop(0, css(palette.rim, 0.22))
+    g.addColorStop(1, css(palette.rim, 0))
+    cctx.fillStyle = g
+    cctx.fillRect(0, 0, 32, 1)
+  }
+
+  shadeStrips = { bucket, wall, pierBody, pierEnd, cornerBleed, underShade }
+  return shadeStrips
 }
 
 /**
@@ -307,34 +399,25 @@ function drawWallFace(
   ctx.rect(x0, 0, x1 - x0, frame.height)
   ctx.clip()
 
-  // Base tone: falls away from the shaft, because the only light is in the water.
-  const gradient = ctx.createLinearGradient(edgeX, 0, outerX, 0)
-  gradient.addColorStop(0, shade(palette.stone, 0.3))
-  gradient.addColorStop(0.3, shade(palette.stone, -0.1))
-  gradient.addColorStop(0.7, shade(palette.stone, -0.5))
-  gradient.addColorStop(1, css(palette.stoneDark))
-  ctx.fillStyle = gradient
-  ctx.fillRect(x0, 0, x1 - x0, frame.height)
-
-  // Ashlar. `overlay` keeps the tile's luminance and the ramp's hue.
-  const tileW = texture.unitsWide * frame.scale
-  const tileH = texture.unitsTall * frame.scale
-  ctx.globalCompositeOperation = 'overlay'
-  ctx.globalAlpha = 0.72 - palette.depthFraction * 0.18
-  const phase = ((frame.depth % texture.unitsTall) + texture.unitsTall) % texture.unitsTall
-  const startY = -phase * frame.scale - tileH
+  const strips = getShadeStrips(frame)
+  // Base tone from cached 1D strip (zero per-frame gradient allocation).
   ctx.save()
-  // Anchor the bond to the shaft edge and mirror the left wall, so the two
-  // walls never read as the same texture twice.
   ctx.translate(edgeX, 0)
   ctx.scale(outward, 1)
+  ctx.drawImage(strips.wall, 0, 0, x1 - x0, frame.height)
+
+  // Ashlar relief composited with fast `source-over`.
+  const tileW = texture.unitsWide * frame.scale
+  const tileH = texture.unitsTall * frame.scale
+  ctx.globalAlpha = 0.84 - palette.depthFraction * 0.2
+  const phase = ((frame.depth % texture.unitsTall) + texture.unitsTall) % texture.unitsTall
+  const startY = -phase * frame.scale - tileH
   for (let ty = startY; ty < frame.height + tileH; ty += tileH) {
     for (let tx = 0; tx < x1 - x0 + tileW; tx += tileW) {
       ctx.drawImage(texture.canvas, tx, ty, tileW, tileH)
     }
   }
   ctx.restore()
-  ctx.globalCompositeOperation = 'source-over'
   ctx.globalAlpha = 1
 
   drawBays(frame, atlas, edgeX, outerX, outward)
@@ -584,14 +667,16 @@ function drawCornerLight(
   activePull: boolean,
 ): void {
   const { ctx, palette } = frame
+  const strips = getShadeStrips(frame)
   const reach = frame.scale * (activePull ? 13 : 8)
 
-  // Light bleeding off the stone into the water.
-  const bleed = ctx.createLinearGradient(edgeX, 0, edgeX + facing * reach, 0)
-  bleed.addColorStop(0, css(palette.rim, (activePull ? 0.24 : 0.13) * alpha))
-  bleed.addColorStop(1, css(palette.rim, 0))
-  ctx.fillStyle = bleed
-  ctx.fillRect(Math.min(edgeX, edgeX + facing * reach), 0, reach, frame.height)
+  // Light bleeding off the stone into the water (cached strip, zero gradient alloc).
+  ctx.save()
+  ctx.globalAlpha = (activePull ? 1 : 0.58) * alpha
+  ctx.translate(edgeX, 0)
+  ctx.scale(facing, 1)
+  ctx.drawImage(strips.cornerBleed, 0, 0, reach, frame.height)
+  ctx.restore()
 
   // The arris itself.
   const width = Math.max(1.2, frame.scale * (activePull ? 0.55 : 0.38))
@@ -693,6 +778,8 @@ function drawPier(
     ctx.closePath()
   }
 
+  const strips = getShadeStrips(frame)
+
   // Contact shadow down the wall: the corbel sits *on* the masonry, and the
   // water below it is in shade.
   ctx.save()
@@ -702,41 +789,29 @@ function drawPier(
   ctx.fill()
   ctx.restore()
 
-  // The water directly beneath is shaded too, which is what grounds the corbel
-  // in the shaft instead of leaving it pasted on top of the water.
-  const underShade = ctx.createLinearGradient(0, y + half * 0.2, 0, y + half * 2.2)
-  underShade.addColorStop(0, 'rgba(0,0,0,0.3)')
-  underShade.addColorStop(1, 'rgba(0,0,0,0)')
+  // Shaded water directly beneath the corbel (cached 2D feathered strip, zero gradient alloc).
+  const spanX = Math.abs(tipX - rootX) + half * 0.45
   ctx.save()
-  ctx.beginPath()
-  ctx.moveTo(rootX, y)
-  ctx.lineTo(tipX, y)
-  ctx.lineTo(tipX + facing * half * 0.4, y + half * 2.2)
-  ctx.lineTo(rootX, y + half * 2.2)
-  ctx.closePath()
-  ctx.fillStyle = underShade
-  ctx.fill()
+  ctx.translate(rootX, y + half * 0.15)
+  ctx.scale(facing, 1)
+  ctx.drawImage(strips.underShade, 0, 0, spanX, half * 2.1)
   ctx.restore()
 
-  // --- The body ---------------------------------------------------------------
-  contour(0)
-  const body = ctx.createLinearGradient(0, y - half, 0, y + half)
-  body.addColorStop(0, shade(palette.stoneLit, -0.42))
-  body.addColorStop(0.09, shade(palette.stone, 0.12))
-  body.addColorStop(0.4, shade(palette.stone, -0.4))
-  body.addColorStop(1, shade(palette.stoneDark, -0.2))
-  ctx.fillStyle = body
-  ctx.fill()
-
+  // --- The body (cached vertical shade strip + cached terminal sheen) ---------
+  const bodyLeft = Math.min(rootX, tipX)
+  const bodyW = Math.abs(tipX - rootX)
   ctx.save()
+  contour(0)
   ctx.clip()
+  ctx.drawImage(strips.pierBody, bodyLeft, y - half, bodyW, half * 2)
 
-  const endWidth = Math.max(half * 1.1, frame.scale * 6)
-  const endLight = ctx.createLinearGradient(tipX - facing * endWidth, 0, tipX, 0)
-  endLight.addColorStop(0, css(palette.stone, 0))
-  endLight.addColorStop(1, shade(palette.stoneLit, -0.3, 0.9))
-  ctx.fillStyle = endLight
-  ctx.fillRect(Math.min(tipX, tipX - facing * endWidth), y - half, endWidth, half * 2)
+  // Lit chamfered terminal catching open-shaft light.
+  const endWidth = Math.max(half * 1.15, frame.scale * 6.5)
+  ctx.save()
+  ctx.translate(tipX, 0)
+  ctx.scale(facing, 1)
+  ctx.drawImage(strips.pierEnd, -endWidth, y - half, endWidth, half * 2)
+  ctx.restore()
 
   ctx.strokeStyle = shade(palette.stoneLit, -0.3, 0.16)
   ctx.lineWidth = 1
@@ -749,9 +824,9 @@ function drawPier(
   }
   ctx.stroke()
 
-  const panelW = Math.abs(tipX - rootX) * 0.4
+  const panelW = bodyW * 0.4
   const panelH = half * 1.05
-  const panelNear = rootX + facing * Math.abs(tipX - rootX) * 0.26
+  const panelNear = rootX + facing * bodyW * 0.26
   if (panelW > 8) {
     ctx.strokeStyle = shade(palette.stoneLit, -0.4, 0.22)
     ctx.lineWidth = Math.max(1, frame.scale * 0.26)
@@ -801,20 +876,7 @@ function drawPier(
     ctx.stroke()
   }
 
-  // --- The moulded terminal ----------------------------------------------------
-  const chamfer = Math.max(2, half * 0.3)
-  ctx.save()
-  contour(0)
-  ctx.clip()
-  const endBand = ctx.createLinearGradient(tipX - facing * chamfer * 2.4, 0, tipX, 0)
-  endBand.addColorStop(0, css(palette.stoneDark, 0))
-  endBand.addColorStop(0.55, shade(palette.stone, -0.42, 0.75))
-  endBand.addColorStop(0.75, shade(palette.stoneLit, -0.34, 0.9))
-  endBand.addColorStop(1, shade(palette.stoneLit, -0.6, 0.95))
-  ctx.fillStyle = endBand
-  ctx.fillRect(Math.min(tipX, tipX - facing * chamfer * 2.4), y - half, chamfer * 2.4, half * 2)
-  ctx.restore()
-
+  // --- Bright terminal arris --------------------------------------------------
   ctx.fillStyle = css(palette.rim, 0.5 + palette.daylight * 0.28 + earning * 0.42)
   ctx.fillRect(
     facing > 0 ? tipX - Math.max(1, frame.scale * 0.42) : tipX,
@@ -863,19 +925,25 @@ export function drawShrine(frame: Frame, shrine: Shrine): void {
   const y = sy(frame, shrine.depth)
   if (y < -60 || y > frame.height + 60) return
 
-  const sway = Math.sin(view.time * 1.8 + shrine.depth * 0.17) * frame.scale * 0.8
+  const sway = Math.sin(view.time * 1.8 + shrine.depth * 0.17) * frame.scale * 0.75
   const x = sx(frame, shrine.x) + sway
   const ax = sx(frame, shrine.anchorX)
   const ay = sy(frame, shrine.anchorDepth)
-  const r = Math.max(4.5, frame.scale * 2.5)
+  const isTight = shrine.tier === 'tight'
+  const r = Math.max(4.5, frame.scale * (isTight ? 2.6 : 2.35))
 
   ctx.save()
-  // Suspension chain from the overhanging stone.
-  ctx.strokeStyle = shade(palette.stoneLit, -0.2, shrine.claimed ? 0.35 : 0.78)
-  ctx.lineWidth = Math.max(1, frame.scale * 0.28)
+  // Suspension chain (for spur-hung censers) or curved wrought-iron wall bracket (for alcoves).
+  ctx.strokeStyle = shade(palette.stoneLit, -0.2, shrine.claimed ? 0.35 : 0.8)
+  ctx.lineWidth = Math.max(1, frame.scale * (isTight ? 0.28 : 0.36))
   ctx.beginPath()
-  ctx.moveTo(ax, ay)
-  ctx.quadraticCurveTo((ax + x) * 0.5, ay + (y - ay) * 0.35, x, y - r * 1.45)
+  if (isTight) {
+    ctx.moveTo(ax, ay)
+    ctx.quadraticCurveTo((ax + x) * 0.5, ay + (y - ay) * 0.35, x, y - r * 1.45)
+  } else {
+    ctx.moveTo(ax, ay)
+    ctx.quadraticCurveTo(x, ay, x, y - r * 1.45)
+  }
   ctx.stroke()
 
   // Gothic censer silhouette: pointed spire cap, hexagonal lantern body, pointed pendant finial.
@@ -902,20 +970,26 @@ export function drawShrine(frame: Frame, shrine: Shrine): void {
   }
 
   const pulse = 0.8 + 0.2 * Math.sin(view.time * 4.2 + shrine.depth)
+  const ringR = shrine.radius * frame.scale * 0.78
 
-  // Subtle dashed pickup ring so the grab zone is honest and readable.
-  ctx.strokeStyle = css(LANTERN_HOT, 0.34 * pulse)
-  ctx.lineWidth = Math.max(1, frame.scale * 0.28)
+  // Honest dashed pickup ring; high-reward tight censers get an extra inner halo ring.
+  ctx.strokeStyle = css(isTight ? LANTERN_HOT : EMBER, 0.4 * pulse)
+  ctx.lineWidth = Math.max(1, frame.scale * 0.3)
   ctx.setLineDash([frame.scale * 1.2, frame.scale * 1.5])
   ctx.beginPath()
-  ctx.arc(x, y, shrine.radius * frame.scale * 0.66, 0, Math.PI * 2)
+  ctx.arc(x, y, ringR, 0, Math.PI * 2)
   ctx.stroke()
+  if (isTight) {
+    ctx.strokeStyle = css(LANTERN_HOT, 0.26 * pulse)
+    ctx.beginPath()
+    ctx.arc(x, y, ringR * 0.72, 0, Math.PI * 2)
+    ctx.stroke()
+  }
   ctx.setLineDash([])
 
-  // Dark outer bronze casing + glowing amber core + gothic cross-ribs so the
-  // censer reads unmistakably as cathedral metalwork even in greyscale.
+  // Dark outer bronze casing + glowing amber/gold core + gothic cross-ribs.
   censerBody()
-  ctx.fillStyle = css(EMBER, 0.96)
+  ctx.fillStyle = css(isTight ? LANTERN_HOT : EMBER, 0.96)
   ctx.fill()
   ctx.strokeStyle = css(palette.stoneDark, 0.96)
   ctx.lineWidth = Math.max(1.5, frame.scale * 0.44)

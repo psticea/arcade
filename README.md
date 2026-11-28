@@ -115,16 +115,18 @@ Modes: **ARCADE**, and **DAILY** (everyone gets the same traffic).
 
 ### BALLAST — *the stone is where the money is*
 You sink through a drowned cathedral. Each run holds at the surface until your
-first tap, click, or SPACE press, then begins gently before sideways gravity and
-corbel spurs ramp to full strength over the first 500 m. Sideways gravity pulls
-you toward one wall; SPACE, click, or tapping anywhere flips which. Riding close
-to the masonry compounds a multiplier, and flipping resets it — so every second
-the question is *bank it, or hold one more beat*. Two flips inside 150 ms count
-as one, telegraphed by a closing amber arc around the bell, letting you nudge
-your line without losing the multiplier. Deeper down, narrow pointed arches and
-hanging votive censers hanging off stone spurs reward threading a tight line. On
-impact, a quiet epitaph beat shows the bell's stopping path and names the
-decisive mistake before the score screen appears.
+first tap, click, or SPACE press, then opens gently (short spurs and light pull
+for the first 225 m) before sideways gravity and corbel spurs ramp to full
+strength by 460 m. Sideways gravity pulls you toward one wall; SPACE, click, or
+tapping anywhere flips which. Riding close to the masonry compounds a
+multiplier, and flipping resets it — so every second the question is *bank it,
+or hold one more beat*. Two flips inside 150 ms count as one, telegraphed by a
+closing amber arc around the bell, letting you nudge your line without losing
+the multiplier. Deeper down, narrow pointed arches and off-line votive censers
+(either tucked tightly under a spur for high payout or mounted in an opposite
+wall alcove for a detour) force real risk/reward choices. On impact, a quiet
+epitaph beat shows the bell's stopping path and reports how many seconds late
+and how many metres short of braking room the line was.
 
 Modes: **DESCENT**, and **DAILY** (everyone descends the same cathedral).
 

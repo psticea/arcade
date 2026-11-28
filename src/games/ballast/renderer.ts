@@ -36,6 +36,7 @@ import {
   type GrainTexture,
 } from './art/atmosphere.ts'
 import {
+  drawBellGlow,
   drawCallouts,
   drawDeathDiagnostic,
   drawPlayer,
@@ -189,20 +190,23 @@ export function render(
   drawDrift(frame)
   drawDepthHaze(frame)
 
-  // --- The bell --------------------------------------------------------------
+  // --- The bell emissives & localized earning wash (into low-res glow) -------
   drawWake(frame)
   if (state.alive) {
     drawTension(frame, state, Math.max(0, distance))
-    drawPlayer(frame, state)
+    drawBellGlow(frame, state)
+    drawEarningBands(frame, state, Math.max(0, distance))
   }
   drawSparks(frame)
   drawToll(frame)
-  renderParticles(ctx, juice.particles)
 
-  // --- Post ------------------------------------------------------------------
-  glow.composite(ctx, width, height, 1)
-  drawEarningBands(frame, state, Math.max(0, distance))
+  // --- Post (single merged glow blit, then opaque bell so it never washes out)
   drawVignette(frame)
+  glow.composite(ctx, width, height, 1)
+  if (state.alive) {
+    drawPlayer(frame, state)
+  }
+  renderParticles(ctx, juice.particles)
   drawGrain(frame, grain)
   drawCallouts(frame)
 
@@ -275,32 +279,30 @@ function drawHoldPrompt(frame: Frame, state: BallastState, touch: boolean): void
 }
 
 /**
- * The earning ribbon, drawn *after* the bloom so it never blows out.
- *
- * A soft warm wash on the wall being ridden, keyed to how much the multiplier
- * is climbing. It is the answer to "am I earning right now" at a glance, in
- * peripheral vision, without a number.
+ * Localized warm earning halo around the stone being ridden, drawn into the
+ * low-res glow layer so it reads as organic lantern warmth rather than a hard
+ * full-height vertical stripe (and avoids a 3x additive fill pass).
  */
 function drawEarningBands(frame: Frame, state: BallastState, distance: number): void {
   const earn = frame.view.earn
-  if (earn < 0.03 || !state.alive || state.holding) return
+  if (earn < 0.04 || !state.alive || state.holding) return
 
-  const { ctx } = frame
+  const { glow } = frame
   const towardLeft = state.x < SHAFT_WIDTH / 2
   const edge = towardLeft
     ? frame.originX + (state.x - distance) * frame.scale
     : frame.originX + (state.x + distance) * frame.scale
-  const reach = PROXIMITY_BAND * frame.scale
-  const far = towardLeft ? edge + reach : edge - reach
+  const radius = Math.max(frame.scale * PROXIMITY_BAND * 1.4, 96)
 
-  const gradient = ctx.createLinearGradient(edge, 0, far, 0)
-  gradient.addColorStop(0, `rgba(255,205,130,${0.2 * earn})`)
-  gradient.addColorStop(1, 'rgba(255,205,130,0)')
-  ctx.save()
-  ctx.globalCompositeOperation = 'lighter'
-  ctx.fillStyle = gradient
-  ctx.fillRect(Math.min(edge, far), 0, reach, frame.height)
-  ctx.restore()
+  const wash = glow.createRadialGradient(edge, frame.anchorY, 0, edge, frame.anchorY, radius)
+  wash.addColorStop(0, `rgba(255,205,130,${0.26 * earn})`)
+  wash.addColorStop(0.5, `rgba(255,195,115,${0.1 * earn})`)
+  wash.addColorStop(1, 'rgba(255,195,115,0)')
+  glow.save()
+  glow.globalCompositeOperation = 'lighter'
+  glow.fillStyle = wash
+  glow.fillRect(edge - radius, frame.anchorY - radius, radius * 2, radius * 2)
+  glow.restore()
 }
 
 /** The water goes still, the colour drains, and the impact plays out before Game Over. */

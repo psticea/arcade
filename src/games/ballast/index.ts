@@ -98,7 +98,7 @@ const ballast: GameModule = {
         stats: [
           { label: 'DEPTH', value: `${Math.floor(state.depth)}m` },
           { label: 'BEST MULT', value: `x${state.bestMultiplier.toFixed(1)}` },
-          { label: 'SHRINES', value: String(state.shrinesClaimed) },
+          { label: 'CENSERS', value: String(state.shrinesClaimed) },
           { label: 'DOUBLE FLIPS', value: String(state.doubleFlips) },
         ],
       })
@@ -149,7 +149,13 @@ const ballast: GameModule = {
         }
         if (events.doubleFlip) {
           audio.play({ frequency: 520, endFrequency: 740, duration: 0.16, waveform: 'sine', volume: 0.25 })
-          pushCallout(view, `×${effectiveMultiplier(state).toFixed(1)} HELD`, state.x, state.depth - 9, true)
+          const heldMult = effectiveMultiplier(state)
+          // Suppress "x1.0 HELD" when the saved multiplier rounds to 1.0, and
+          // offset the badge away from the bell and pull chevrons.
+          if (heldMult >= 1.15) {
+            const awayX = state.x + (state.pull === 'right' ? -18 : 18)
+            pushCallout(view, `×${heldMult.toFixed(1)} HELD`, awayX, state.depth - 22, true)
+          }
         }
         if (events.shrineClaimed) {
           const claim = events.shrineClaimed
@@ -162,7 +168,9 @@ const ballast: GameModule = {
           juice.burst(sx, sy, {
             count: 20, speed: [45, 170], life: [0.3, 0.75], hue: 40,
           })
-          pushCallout(view, `+${claim.bonus}`, claim.x, claim.depth - 7, true)
+          // Offset bonus label into open water above the censer so it stays clear of the bell.
+          const labelX = claim.x < SHAFT_WIDTH / 2 ? claim.x + 14 : claim.x - 14
+          pushCallout(view, `+${claim.bonus}`, labelX, claim.depth - 14, true)
         }
         if (events.died) {
           stopDrones()

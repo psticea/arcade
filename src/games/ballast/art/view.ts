@@ -176,12 +176,20 @@ export function pushCallout(
   depth: number,
   warm = true,
 ): void {
+  // Keep callouts inside the readable shaft and stagger vertically if another
+  // live callout sits nearby, so floating labels never pile onto the bell.
+  let adjustedDepth = depth
+  for (const existing of view.callouts) {
+    if (existing.life > 0.15 && Math.abs(existing.depth - adjustedDepth) < 15) {
+      adjustedDepth -= 16
+    }
+  }
   const slot = view.callouts[view.calloutCursor]
   view.calloutCursor = (view.calloutCursor + 1) % view.callouts.length
   if (!slot) return
   slot.text = text
-  slot.x = x
-  slot.depth = depth
+  slot.x = clamp(x, 18, 82)
+  slot.depth = adjustedDepth
   slot.life = 0.85
   slot.maxLife = 0.85
   slot.warm = warm
@@ -242,8 +250,9 @@ export function updateView(
   const heatTarget = clamp((state.multiplier - 1) / 9, 0, 1)
   view.heat += (heatTarget - view.heat) * Math.min(1, dt * 5)
 
-  // Double-flip grace telegraph: 1 → 0 while pendingMultiplier can be saved.
-  if (state.alive && state.pendingMultiplier > 1.05 && state.sinceFlip <= DOUBLE_FLIP_WINDOW) {
+  // Double-flip grace telegraph: only show when the saved multiplier is visibly
+  // above x1.0 (rounds to at least 1.2x), avoiding pointless 1.0x flashes.
+  if (state.alive && state.pendingMultiplier >= 1.15 && state.sinceFlip <= DOUBLE_FLIP_WINDOW) {
     view.doubleGrace = clamp(1 - state.sinceFlip / DOUBLE_FLIP_WINDOW, 0, 1)
     view.pendingEffective = effectiveOf(state.pendingMultiplier)
   } else {
@@ -354,7 +363,7 @@ export function updateView(
   for (const callout of view.callouts) {
     if (callout.life <= 0) continue
     callout.life = Math.max(0, callout.life - dt)
-    callout.depth -= dt * 14
+    callout.depth -= dt * 20
   }
 }
 

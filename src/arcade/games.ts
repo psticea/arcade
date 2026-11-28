@@ -132,7 +132,7 @@ export const GAMES: GameDefinition[] = [
         'Every metre banks 1 point, wherever you are.',
         'Flying close to stone banks far more, scaled by how close you are and by your multiplier.',
         'The multiplier climbs only inside the earning band near a wall. The middle of the shaft earns almost nothing.',
-        'Glowing votive censers hanging off stone spurs pay 150 × multiplier and boost your multiplier by +0.65.',
+        'Glowing votive censers sit off the safe line: wall-alcove censers pay 180 × multiplier (+0.65×), and tight spur-hung censers pay 230 × multiplier (+0.85×).',
         'Flipping resets the multiplier to ×1 — that is what a flip costs.',
       ],
       controls: [

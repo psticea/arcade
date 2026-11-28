@@ -41,21 +41,43 @@ export function drawWake(frame: Frame): void {
     const b = trailScratch[i]
     if (!a || !b) continue
     const t = i / count
+    // Taper down the last two samples right behind the bell so additive wake
+    // never piles up over the bell dome and washes it out.
+    const headFade = i >= count - 2 ? 0.35 : 1
     const heat = (a.heat + b.heat) * 0.5
-    mixRgb(LANTERN_COOL, LANTERN_HOT, clamp(heat * 0.6 + frame.view.heat * 0.6, 0, 1), lanternColor)
+    mixRgb(LANTERN_COOL, LANTERN_HOT, clamp(heat * 0.55 + frame.view.heat * 0.55, 0, 1), lanternColor)
 
-    glow.strokeStyle = css(lanternColor, 0.1 * t * (0.35 + heat))
-    glow.lineWidth = radius * 2.1 * t
+    glow.strokeStyle = css(lanternColor, 0.075 * t * (0.35 + heat * 0.7) * headFade)
+    glow.lineWidth = radius * 1.85 * t
     glow.beginPath()
     glow.moveTo(sx(frame, a.x), sy(frame, a.depth))
     glow.lineTo(sx(frame, b.x), sy(frame, b.depth))
     glow.stroke()
 
-    glow.strokeStyle = css(lanternColor, 0.3 * t * t)
-    glow.lineWidth = Math.max(0.7, radius * 0.5 * t)
+    glow.strokeStyle = css(lanternColor, 0.22 * t * t * headFade)
+    glow.lineWidth = Math.max(0.7, radius * 0.45 * t)
     glow.stroke()
   }
   glow.restore()
+}
+
+/**
+ * Emissive layer for the bell (lantern field, gauge glow, flip pulses).
+ * Drawn BEFORE `glow.composite` so bloom spills softly around the bell while
+ * the opaque bronze hull drawn afterward never washes out to white.
+ */
+export function drawBellGlow(frame: Frame, state: BallastState): void {
+  const { view } = frame
+  const x = sx(frame, state.x)
+  const bob = state.holding ? Math.sin(view.time * 2.6) * frame.scale * 1.1 : 0
+  const y = frame.anchorY + bob
+  const r = PLAYER_RADIUS * frame.scale * BODY_SCALE
+  const heat = clamp(view.heat * 0.55 + view.earn * 0.4, 0, 1)
+  mixRgb(LANTERN_COOL, LANTERN_HOT, heat, lanternColor)
+
+  drawLanternField(frame, x, y, r, heat)
+  drawGaugeGlow(frame, state, x, y, r)
+  drawFlipPulses(frame, x, y, r)
 }
 
 export function drawPlayer(frame: Frame, state: BallastState): void {
@@ -64,42 +86,44 @@ export function drawPlayer(frame: Frame, state: BallastState): void {
   const bob = state.holding ? Math.sin(view.time * 2.6) * frame.scale * 1.1 : 0
   const y = frame.anchorY + bob
   const r = PLAYER_RADIUS * frame.scale * BODY_SCALE
-  const heat = clamp(view.heat * 0.65 + view.earn * 0.5, 0, 1)
+  const heat = clamp(view.heat * 0.55 + view.earn * 0.4, 0, 1)
   mixRgb(LANTERN_COOL, LANTERN_HOT, heat, lanternColor)
 
-  drawLanternField(frame, x, y, r, heat)
   drawPullCue(frame, state, x, y, r)
 
   ctx.save()
   ctx.translate(x, y)
   ctx.rotate(view.bank * 0.52)
 
-  // --- Body ------------------------------------------------------------------
+  // --- Body (opaque bronze hull drawn after bloom so it stays razor-crisp) ---
   bellPath(ctx, r)
   const body = ctx.createLinearGradient(-r, -r, r * 0.6, r)
-  body.addColorStop(0, shade(palette.stoneLit, 0.15))
-  body.addColorStop(0.35, shade(palette.stoneLit, -0.42))
+  body.addColorStop(0, shade(palette.stoneLit, 0.12))
+  body.addColorStop(0.38, shade(palette.stoneLit, -0.46))
   body.addColorStop(1, css(palette.stoneDark))
   ctx.fillStyle = body
   ctx.fill()
 
   ctx.save()
   ctx.clip()
-  const inner = ctx.createRadialGradient(0, r * 0.25, 0, 0, r * 0.25, r * 1.6)
-  inner.addColorStop(0, css(lanternColor, 0.55 * view.lanternFlicker))
-  inner.addColorStop(0.5, css(lanternColor, 0.1 * view.lanternFlicker))
+  const inner = ctx.createRadialGradient(0, r * 0.25, 0, 0, r * 0.25, r * 1.45)
+  inner.addColorStop(0, css(lanternColor, 0.36 * view.lanternFlicker))
+  inner.addColorStop(0.55, css(lanternColor, 0.08 * view.lanternFlicker))
   inner.addColorStop(1, css(lanternColor, 0))
   ctx.fillStyle = inner
   ctx.fillRect(-r * 2, -r * 2, r * 4, r * 4)
   ctx.restore()
 
   bellPath(ctx, r)
-  ctx.strokeStyle = css(WARM_WHITE, 0.45)
-  ctx.lineWidth = Math.max(1, r * 0.11)
+  ctx.strokeStyle = css(palette.stoneDark, 0.9)
+  ctx.lineWidth = Math.max(1.6, r * 0.16)
+  ctx.stroke()
+  ctx.strokeStyle = css(WARM_WHITE, 0.55)
+  ctx.lineWidth = Math.max(1, r * 0.09)
   ctx.stroke()
 
   // Two hoops and the crown loop: enough hardware to read as an object.
-  ctx.strokeStyle = shade(palette.stoneLit, -0.25, 0.75)
+  ctx.strokeStyle = shade(palette.stoneLit, -0.25, 0.8)
   ctx.lineWidth = Math.max(0.8, r * 0.09)
   ctx.beginPath()
   ctx.moveTo(-r * 0.92, r * 0.34)
@@ -115,23 +139,22 @@ export function drawPlayer(frame: Frame, state: BallastState): void {
   const portR = r * 0.42
   ctx.beginPath()
   ctx.arc(0, r * 0.02, portR, 0, Math.PI * 2)
-  ctx.fillStyle = css(lanternColor, 0.92 * view.lanternFlicker)
+  ctx.fillStyle = css(lanternColor, 0.88 * view.lanternFlicker)
   ctx.fill()
-  ctx.strokeStyle = css(palette.stoneDark, 0.9)
-  ctx.lineWidth = Math.max(0.8, r * 0.1)
+  ctx.strokeStyle = css(palette.stoneDark, 0.95)
+  ctx.lineWidth = Math.max(1, r * 0.11)
   ctx.stroke()
   ctx.beginPath()
   ctx.moveTo(-portR, r * 0.02)
   ctx.lineTo(portR, r * 0.02)
   ctx.moveTo(0, r * 0.02 - portR)
   ctx.lineTo(0, r * 0.02 + portR)
-  ctx.lineWidth = Math.max(0.6, r * 0.07)
+  ctx.lineWidth = Math.max(0.7, r * 0.08)
   ctx.stroke()
 
   ctx.restore()
 
   drawGauge(frame, state, x, y, r)
-  drawFlipPulses(frame, x, y, r)
 }
 
 /**
@@ -207,105 +230,125 @@ function bellPath(ctx: CanvasRenderingContext2D, r: number): void {
 }
 
 /**
- * The light the bell throws, offset subtly toward the pull direction so the
- * water itself leans toward the active wall.
+ * The light the bell throws, capped so high multipliers never blow out the bell.
  */
 function drawLanternField(frame: Frame, x: number, y: number, r: number, heat: number): void {
   const glow = frame.glow
   const flicker = frame.view.lanternFlicker
-  const reach = r * (5.2 + heat * 3) * (0.92 + flicker * 0.12)
+  const reach = r * (4.8 + heat * 2.2) * (0.94 + flicker * 0.08)
   const lx = x + frame.view.pullDir * r * 1.1
 
   glow.save()
   glow.globalCompositeOperation = 'lighter'
-  const field = glow.createRadialGradient(lx, y, 0, lx, y, reach)
-  field.addColorStop(0, css(lanternColor, 0.12 * flicker))
-  field.addColorStop(0.32, css(lanternColor, 0.14 * flicker))
-  field.addColorStop(0.68, css(lanternColor, 0.045 * flicker))
+  const field = glow.createRadialGradient(lx, y, r * 0.4, lx, y, reach)
+  field.addColorStop(0, css(lanternColor, 0.07 * flicker))
+  field.addColorStop(0.35, css(lanternColor, 0.1 * flicker))
+  field.addColorStop(0.7, css(lanternColor, 0.035 * flicker))
   field.addColorStop(1, css(lanternColor, 0))
   glow.fillStyle = field
   glow.fillRect(lx - reach, y - reach, reach * 2, reach * 2)
   glow.restore()
 }
 
-/**
- * The multiplier ring on the bell, plus the 150 ms double-flip grace telegraph.
- *
- * When a player flips while holding a multiplier, a warm amber ghost arc winds
- * down around the bell for 150 ms — visually inviting a quick second tap to
- * save the hold before it dissolves.
- */
-function drawGauge(frame: Frame, state: BallastState, x: number, y: number, r: number): void {
-  const { ctx, view } = frame
+function drawGaugeGlow(frame: Frame, state: BallastState, x: number, y: number, r: number): void {
+  const { glow, view } = frame
   const value = effectiveMultiplier(state)
   const fill = clamp((value - 1) / 11, 0, 1)
   const grace = view.doubleGrace
-  const hasGrace = grace > 0.02 && view.pendingEffective > 1.05
-  if (fill < 0.005 && view.earn < 0.02 && !hasGrace) return
+  const hasGrace = grace > 0.02 && view.pendingEffective >= 1.15
+  if (fill < 0.005 && !hasGrace) return
 
   const radius = r * 2.05
   const start = -Math.PI / 2
-  ctx.save()
-  ctx.lineCap = 'round'
-  ctx.strokeStyle = css(hasGrace ? LANTERN_HOT : lanternColor, hasGrace ? 0.28 : 0.14)
-  ctx.lineWidth = Math.max(1.4, r * 0.2)
-  ctx.beginPath()
-  ctx.arc(x, y, radius, start, start + Math.PI * 2)
-  ctx.stroke()
-
-  const glow = frame.glow
   glow.save()
   glow.globalCompositeOperation = 'lighter'
   glow.lineCap = 'round'
 
   if (fill >= 0.005) {
-    glow.strokeStyle = css(lanternColor, 0.85)
+    glow.strokeStyle = css(lanternColor, 0.65)
     glow.lineWidth = Math.max(1.6, r * 0.24)
     glow.beginPath()
     glow.arc(x, y, radius, start, start + Math.PI * 2 * fill)
     glow.stroke()
   }
 
+  if (hasGrace) {
+    const endAngle = start + Math.PI * 2 * grace
+    glow.strokeStyle = css(EMBER, 0.72 * grace)
+    glow.lineWidth = Math.max(2.0, r * 0.3)
+    glow.beginPath()
+    glow.arc(x, y, radius * 1.18, start, endAngle)
+    glow.stroke()
+  }
+  glow.restore()
+}
+
+/**
+ * The multiplier ring on the bell, plus the 150 ms double-flip grace telegraph.
+ *
+ * Badge text is offset well clear of the outer ring (and capped below the HUD)
+ * with a dark backing pill so it never sits on top of the bell silhouette.
+ */
+function drawGauge(frame: Frame, state: BallastState, x: number, y: number, r: number): void {
+  const { ctx, view } = frame
+  const value = effectiveMultiplier(state)
+  const fill = clamp((value - 1) / 11, 0, 1)
+  const grace = view.doubleGrace
+  const hasGrace = grace > 0.02 && view.pendingEffective >= 1.15
+  if (fill < 0.005 && view.earn < 0.02 && !hasGrace) return
+
+  const radius = r * 2.05
+  const start = -Math.PI / 2
+  ctx.save()
+  ctx.lineCap = 'round'
+  ctx.strokeStyle = css(hasGrace ? LANTERN_HOT : lanternColor, hasGrace ? 0.3 : 0.16)
+  ctx.lineWidth = Math.max(1.4, r * 0.2)
+  ctx.beginPath()
+  ctx.arc(x, y, radius, start, start + Math.PI * 2)
+  ctx.stroke()
+
+  if (fill >= 0.005) {
+    ctx.strokeStyle = css(lanternColor, 0.88)
+    ctx.lineWidth = Math.max(1.6, r * 0.22)
+    ctx.beginPath()
+    ctx.arc(x, y, radius, start, start + Math.PI * 2 * fill)
+    ctx.stroke()
+  }
+
   // Shrinking amber arc during the 150 ms double-flip save window.
   if (hasGrace) {
-    const sweep = Math.PI * 2 * grace
-    const endAngle = start + sweep
-    ctx.strokeStyle = css(LANTERN_HOT, 0.92 * (0.45 + grace * 0.55))
-    ctx.lineWidth = Math.max(2.0, r * 0.28)
+    const endAngle = start + Math.PI * 2 * grace
+    ctx.strokeStyle = css(LANTERN_HOT, 0.94 * (0.45 + grace * 0.55))
+    ctx.lineWidth = Math.max(2.0, r * 0.26)
     ctx.beginPath()
     ctx.arc(x, y, radius * 1.18, start, endAngle)
     ctx.stroke()
 
-    glow.strokeStyle = css(EMBER, 0.9 * grace)
-    glow.lineWidth = Math.max(2.2, r * 0.34)
-    glow.beginPath()
-    glow.arc(x, y, radius * 1.18, start, endAngle)
-    glow.stroke()
-
-    // Leading spark bead marking the exact closing edge of the 150 ms window.
     const bx = x + Math.cos(endAngle) * radius * 1.18
     const by = y + Math.sin(endAngle) * radius * 1.18
-    ctx.fillStyle = css(WARM_WHITE, 0.95)
+    ctx.fillStyle = css(WARM_WHITE, 0.96)
     ctx.beginPath()
     ctx.arc(bx, by, Math.max(2, r * 0.22), 0, Math.PI * 2)
     ctx.fill()
   }
-
-  glow.restore()
   ctx.restore()
 
   const shownValue = hasGrace ? view.pendingEffective : value
   if (shownValue >= 1.4) {
-    const size = Math.max(11, r * 1.5)
+    const size = Math.max(11, Math.min(16, Math.round(r * 1.25)))
+    const label = hasGrace ? `${shownValue.toFixed(1)}×?` : `${shownValue.toFixed(1)}×`
+    const labelY = Math.max(78, y - radius * 1.48 - size * 0.5)
     ctx.save()
     ctx.font = `700 ${size}px Orbitron, ui-monospace, monospace`
     ctx.textAlign = 'center'
-    ctx.textBaseline = 'alphabetic'
-    const label = hasGrace ? `${shownValue.toFixed(1)}×?` : `${shownValue.toFixed(1)}×`
-    ctx.fillStyle = 'rgba(0,0,0,0.62)'
-    ctx.fillText(label, x + 1, y - radius - size * 0.5 + 1)
-    ctx.fillStyle = css(hasGrace ? LANTERN_HOT : lanternColor, hasGrace ? 0.78 + grace * 0.22 : 0.98)
-    ctx.fillText(label, x, y - radius - size * 0.5)
+    ctx.textBaseline = 'middle'
+    const tw = ctx.measureText(label).width
+    const padX = 7
+    const padY = 4
+    ctx.fillStyle = 'rgba(3, 10, 14, 0.68)'
+    ctx.fillRect(x - tw / 2 - padX, labelY - size / 2 - padY, tw + padX * 2, size + padY * 2)
+    ctx.fillStyle = css(hasGrace ? LANTERN_HOT : lanternColor, hasGrace ? 0.82 + grace * 0.18 : 0.98)
+    ctx.fillText(label, x, labelY)
     ctx.restore()
   }
 }
@@ -353,7 +396,7 @@ function drawFlipPulses(frame: Frame, x: number, y: number, r: number): void {
 /** Floating world-space feedback for double-flip saves and claimed censers. */
 export function drawCallouts(frame: Frame): void {
   const { ctx, view } = frame
-  const size = Math.max(11, Math.round(frame.scale * 3.8))
+  const size = Math.max(11, Math.min(15, Math.round(frame.scale * 3.5)))
   ctx.save()
   ctx.font = `700 ${size}px Orbitron, ui-monospace, monospace`
   ctx.textAlign = 'center'
@@ -363,9 +406,10 @@ export function drawCallouts(frame: Frame): void {
     const t = c.life / c.maxLife
     const alpha = Math.min(1, t * 2.2)
     const x = sx(frame, c.x)
-    const y = sy(frame, c.depth)
-    ctx.fillStyle = `rgba(0,0,0,${0.7 * alpha})`
-    ctx.fillText(c.text, x + 1, y + 1.5)
+    const y = Math.max(76, sy(frame, c.depth))
+    const tw = ctx.measureText(c.text).width
+    ctx.fillStyle = `rgba(3,10,14,${0.62 * alpha})`
+    ctx.fillRect(x - tw / 2 - 6, y - size / 2 - 3, tw + 12, size + 6)
     ctx.fillStyle = css(c.warm ? LANTERN_HOT : LANTERN_COOL, alpha)
     ctx.fillText(c.text, x, y)
   }

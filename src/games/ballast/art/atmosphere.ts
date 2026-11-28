@@ -17,26 +17,52 @@ import { sx, sy, type Frame } from './frame.ts'
 
 const WARM_WHITE: Rgb = [255, 246, 222]
 
-/** The base water column. One gradient, then a horizontal falloff. */
+interface WaterCache {
+  canvas: HTMLCanvasElement
+  bucket: number
+  shaftFrac: number
+}
+
+let waterCache: WaterCache | undefined
+
+/**
+ * The base water column, cached on a tiny 96x192 offscreen buffer and redrawn
+ * only when the depth bucket changes (every 12 m). Replaces two full-screen
+ * per-frame gradients at 3x DPR with a single smooth upsampled blit.
+ */
 export function paintWater(frame: Frame): void {
   const { ctx, palette } = frame
-  const gradient = ctx.createLinearGradient(0, 0, 0, frame.height)
-  gradient.addColorStop(0, css(palette.waterTop))
-  gradient.addColorStop(0.55, css(palette.waterDeep))
-  gradient.addColorStop(1, shade(palette.waterDeep, -0.4))
-  ctx.fillStyle = gradient
-  ctx.fillRect(0, 0, frame.width, frame.height)
+  const bucket = Math.floor(frame.depth / 12)
+  const shaftFrac = Math.round(((SHAFT_WIDTH * frame.scale) / Math.max(1, frame.width)) * 50) / 50
 
-  // The open shaft is brighter than the water pressed against the walls, which
-  // separates the play space from the masonry before any detail is drawn.
-  const centre = sx(frame, SHAFT_WIDTH / 2)
-  const half = (SHAFT_WIDTH / 2) * frame.scale
-  const column = ctx.createLinearGradient(centre - half, 0, centre + half, 0)
-  column.addColorStop(0, css(palette.waterTop, 0))
-  column.addColorStop(0.5, css(palette.waterTop, 0.28 + palette.daylight * 0.2))
-  column.addColorStop(1, css(palette.waterTop, 0))
-  ctx.fillStyle = column
-  ctx.fillRect(centre - half, 0, half * 2, frame.height)
+  if (!waterCache || waterCache.bucket !== bucket || waterCache.shaftFrac !== shaftFrac) {
+    const cw = 96
+    const ch = 192
+    const canvas = waterCache?.canvas ?? document.createElement('canvas')
+    if (canvas.width !== cw) canvas.width = cw
+    if (canvas.height !== ch) canvas.height = ch
+    const wctx = canvas.getContext('2d')
+    if (wctx) {
+      const gradient = wctx.createLinearGradient(0, 0, 0, ch)
+      gradient.addColorStop(0, css(palette.waterTop))
+      gradient.addColorStop(0.55, css(palette.waterDeep))
+      gradient.addColorStop(1, shade(palette.waterDeep, -0.4))
+      wctx.fillStyle = gradient
+      wctx.fillRect(0, 0, cw, ch)
+
+      const half = cw * shaftFrac * 0.5
+      const centre = cw * 0.5
+      const column = wctx.createLinearGradient(centre - half, 0, centre + half, 0)
+      column.addColorStop(0, css(palette.waterTop, 0))
+      column.addColorStop(0.5, css(palette.waterTop, 0.28 + palette.daylight * 0.2))
+      column.addColorStop(1, css(palette.waterTop, 0))
+      wctx.fillStyle = column
+      wctx.fillRect(centre - half, 0, half * 2, ch)
+    }
+    waterCache = { canvas, bucket, shaftFrac }
+  }
+
+  ctx.drawImage(waterCache.canvas, 0, 0, frame.width, frame.height)
 }
 
 /**
@@ -52,26 +78,26 @@ export function drawGodRays(frame: Frame): void {
   const glow = frame.glow
   const originX = frame.width * 0.44
   const originY = -frame.height * 1.15
-  const length = frame.height * 2.6
+  const length = frame.height * 2.5
 
   glow.save()
   glow.globalCompositeOperation = 'lighter'
   glow.translate(originX, originY)
 
-  const rays = 7
+  const rays = 5
   for (let i = 0; i < rays; i++) {
     const seed = i * 3.7
     const angle = -0.34 + (i / (rays - 1)) * 0.68 + Math.sin(frame.view.time * 0.13 + seed) * 0.018
     const breathe = 0.55 + 0.45 * Math.sin(frame.view.time * 0.31 + seed * 1.7)
-    const near = frame.width * (0.012 + noise1(seed) * 0.02)
-    const far = near * (5 + noise1(seed + 9) * 6)
-    const alpha = strength * (0.05 + 0.07 * breathe)
+    const near = frame.width * (0.014 + noise1(seed) * 0.022)
+    const far = near * (5 + noise1(seed + 9) * 5.5)
+    const alpha = strength * (0.055 + 0.07 * breathe)
 
     glow.save()
     glow.rotate(angle)
     const gradient = glow.createLinearGradient(0, 0, 0, length)
-    gradient.addColorStop(0, css(frame.palette.ray, alpha * 1.5))
-    gradient.addColorStop(0.45, css(frame.palette.ray, alpha * 0.8))
+    gradient.addColorStop(0, css(frame.palette.ray, alpha * 1.45))
+    gradient.addColorStop(0.45, css(frame.palette.ray, alpha * 0.75))
     gradient.addColorStop(1, css(frame.palette.ray, 0))
     glow.fillStyle = gradient
     glow.beginPath()
@@ -89,69 +115,59 @@ export function drawGodRays(frame: Frame): void {
 /**
  * Caustics crawling across the masonry.
  *
- * Sums of sines rather than sampled noise: the pattern has to be continuous as
- * the wall scrolls past, and a per-frame noise lookup at this density would not
- * fit the budget.
+ * Drawn into the low-res glow layer with plain stroked segments (no per-band
+ * gradients), which keeps them luminous while eliminating ~40 gradient
+ * allocations per frame.
  */
 export function drawCaustics(frame: Frame): void {
   const strength = frame.palette.daylight
-  if (strength < 0.02) return
+  if (strength < 0.025) return
 
-  const { ctx } = frame
+  const glow = frame.glow
   const leftEdge = sx(frame, 0)
   const rightEdge = sx(frame, SHAFT_WIDTH)
   const drift = frame.depth * frame.scale
-  // Caustics are cast by the water in the shaft, so they die away from it. On a
-  // wide screen, running them to the edge turns the wall into scan lines.
-  const falloff = frame.scale * 26
+  const falloff = frame.scale * 22
 
-  ctx.save()
-  ctx.globalCompositeOperation = 'lighter'
-  ctx.lineCap = 'round'
+  glow.save()
+  glow.globalCompositeOperation = 'lighter'
+  glow.lineCap = 'round'
 
-  const bands = 10
-  const spacing = frame.height / 5
+  const bands = 8
+  const spacing = frame.height / 4.5
   for (let i = 0; i < bands; i++) {
     const phase = i * 1.7
     const y = ((i * spacing - drift * 0.6) % (frame.height + spacing * 2) + frame.height + spacing * 2)
       % (frame.height + spacing * 2) - spacing
+    if (y < -20 || y > frame.height + 20) continue
     const wobble = Math.sin(frame.view.time * 0.9 + phase) * frame.height * 0.02
-    const alpha = strength * (0.045 + 0.045 * Math.sin(frame.view.time * 1.3 + phase))
-    if (alpha <= 0.002) continue
+    const alpha = strength * (0.06 + 0.055 * Math.sin(frame.view.time * 1.3 + phase))
+    if (alpha <= 0.004) continue
 
     for (const [edge, direction] of [[leftEdge, -1], [rightEdge, 1]] as const) {
-      const far = edge + direction * falloff
-      const x0 = Math.min(edge, far)
-      const x1 = Math.max(edge, far)
-      if (x1 - x0 < 4) continue
+      if (direction < 0 && edge < 4) continue
+      if (direction > 0 && frame.width - edge < 4) continue
 
-      ctx.beginPath()
-      const steps = 5
+      glow.beginPath()
+      const steps = 4
       for (let s = 0; s <= steps; s++) {
         const t = s / steps
         const x = edge + direction * falloff * t
         const yy = y + wobble * Math.sin(t * 3.1 + frame.view.time * 1.1 + phase)
           + Math.sin(t * 7 + phase) * frame.scale * 1.4
-        if (s === 0) ctx.moveTo(x, yy)
-        else ctx.lineTo(x, yy)
+        if (s === 0) glow.moveTo(x, yy)
+        else glow.lineTo(x, yy)
       }
-      // Fade along the run so the band dissolves into the wall.
-      const fade = ctx.createLinearGradient(edge, 0, far, 0)
-      fade.addColorStop(0, css(frame.palette.ray, alpha * 0.6))
-      fade.addColorStop(1, css(frame.palette.ray, 0))
-      ctx.strokeStyle = fade
-      ctx.lineWidth = frame.scale * 2.4
-      ctx.stroke()
+      glow.strokeStyle = css(frame.palette.ray, alpha * 0.55)
+      glow.lineWidth = frame.scale * 2.2
+      glow.stroke()
 
-      const core = ctx.createLinearGradient(edge, 0, far, 0)
-      core.addColorStop(0, css(WARM_WHITE, alpha))
-      core.addColorStop(1, css(WARM_WHITE, 0))
-      ctx.strokeStyle = core
-      ctx.lineWidth = frame.scale * 0.6
-      ctx.stroke()
+      glow.strokeStyle = css(WARM_WHITE, alpha * 0.75)
+      glow.lineWidth = frame.scale * 0.65
+      glow.stroke()
     }
   }
-  ctx.restore()
+  glow.restore()
 }
 
 /** Silt and bubbles. Their upward drift is the only cue for sink speed. */
@@ -241,8 +257,8 @@ export function drawSurface(frame: Frame): void {
 let vignetteCache: { canvas: HTMLCanvasElement; w: number; h: number } | undefined
 
 function getVignetteCanvas(width: number, height: number): HTMLCanvasElement {
-  const cw = Math.max(64, Math.ceil(width * 0.25))
-  const ch = Math.max(64, Math.ceil(height * 0.25))
+  const cw = Math.max(64, Math.min(160, Math.ceil(width * 0.2)))
+  const ch = Math.max(64, Math.min(320, Math.ceil(height * 0.2)))
   if (vignetteCache && vignetteCache.w === cw && vignetteCache.h === ch) {
     return vignetteCache.canvas
   }
@@ -261,13 +277,14 @@ function getVignetteCanvas(width: number, height: number): HTMLCanvasElement {
     vctx.fillStyle = gradient
     vctx.fillRect(0, 0, cw, ch)
 
-    // Soft bottom grounding scrim so bottom-edge touch prompts remain legible
-    // even against the sunlit water near the surface.
-    const foot = vctx.createLinearGradient(0, ch * 0.84, 0, ch)
+    // Soft bottom depth haze + grounding scrim folded into the same cached layer
+    // so bottom touch prompts stay crisp without an extra full-screen pass.
+    const foot = vctx.createLinearGradient(0, ch * 0.62, 0, ch)
     foot.addColorStop(0, 'rgba(2,8,12,0)')
-    foot.addColorStop(1, 'rgba(2,8,12,0.52)')
+    foot.addColorStop(0.65, 'rgba(2,8,12,0.34)')
+    foot.addColorStop(1, 'rgba(2,8,12,0.72)')
     vctx.fillStyle = foot
-    vctx.fillRect(0, ch * 0.84, cw, ch * 0.16)
+    vctx.fillRect(0, ch * 0.62, cw, ch * 0.38)
   }
   vignetteCache = { canvas, w: cw, h: ch }
   return canvas
@@ -275,26 +292,28 @@ function getVignetteCanvas(width: number, height: number): HTMLCanvasElement {
 
 /** Pressure at the edges of the frame. Warms as the multiplier climbs. */
 export function drawVignette(frame: Frame): void {
-  const { ctx, palette, view } = frame
+  const { ctx, glow, palette, view } = frame
   const cached = getVignetteCanvas(frame.width, frame.height)
   ctx.save()
-  ctx.globalAlpha = 0.86 + palette.depthFraction * 0.2
+  ctx.globalAlpha = 0.86 + palette.depthFraction * 0.14
   ctx.drawImage(cached, 0, 0, frame.width, frame.height)
   ctx.restore()
 
+  // Warm pressure glow routes through the low-res glow layer instead of a 3x
+  // full-canvas radial gradient.
   const warm = view.earn * 0.5 + view.heat * 0.5
-  if (warm > 0.02) {
-    const edge = ctx.createRadialGradient(
-      frame.width / 2, frame.height * 0.42, frame.height * 0.3,
+  if (warm > 0.04) {
+    const edge = glow.createRadialGradient(
+      frame.width / 2, frame.height * 0.42, frame.height * 0.32,
       frame.width / 2, frame.height * 0.5, frame.height * 0.85,
     )
     edge.addColorStop(0, 'rgba(255,180,90,0)')
-    edge.addColorStop(1, `rgba(255,170,80,${0.2 * warm})`)
-    ctx.save()
-    ctx.globalCompositeOperation = 'lighter'
-    ctx.fillStyle = edge
-    ctx.fillRect(0, 0, frame.width, frame.height)
-    ctx.restore()
+    edge.addColorStop(1, `rgba(255,170,80,${0.18 * warm})`)
+    glow.save()
+    glow.globalCompositeOperation = 'lighter'
+    glow.fillStyle = edge
+    glow.fillRect(0, 0, frame.width, frame.height)
+    glow.restore()
   }
 }
 
@@ -306,9 +325,6 @@ export interface GrainTexture {
 
 /**
  * Suspended particulate, baked once as a low-alpha pattern.
- *
- * Pre-baking alpha into the tile lets `drawGrain` use a single `source-over`
- * pattern fill instead of tiling with `overlay` across millions of 3x pixels.
  */
 export function createGrain(rng: Rng, size = 128): GrainTexture {
   const canvas = document.createElement('canvas')
@@ -331,6 +347,9 @@ export function createGrain(rng: Rng, size = 128): GrainTexture {
 
 export function drawGrain(frame: Frame, grain: GrainTexture): void {
   if (!grain.pattern) return
+  // Skip the 3M-pixel full-canvas grain pass at 3x DPR; high-density ashlar,
+  // motes, and bubbles already break up banding cleanly without the fill cost.
+  if (typeof window !== 'undefined' && (window.devicePixelRatio || 1) > 2) return
   const { ctx, view } = frame
   const offsetX = -Math.floor(((view.time * 61) % grain.size))
   const offsetY = -Math.floor(((view.time * 97) % grain.size))
@@ -342,16 +361,11 @@ export function drawGrain(frame: Frame, grain: GrainTexture): void {
 }
 
 /**
- * Depth haze over the far end of the shaft. Read-ahead fades rather than
- * stopping at a hard line, so the shaft feels like it continues past the frame.
+ * Depth haze is folded into the cached vignette scrim so we avoid an extra
+ * full-width 3x gradient pass every frame. Kept exported for callers.
  */
-export function drawDepthHaze(frame: Frame): void {
-  const { ctx, palette } = frame
-  const gradient = ctx.createLinearGradient(0, frame.height * 0.55, 0, frame.height)
-  gradient.addColorStop(0, css(palette.waterDeep, 0))
-  gradient.addColorStop(1, css(palette.waterDeep, 0.85))
-  ctx.fillStyle = gradient
-  ctx.fillRect(0, frame.height * 0.55, frame.width, frame.height * 0.45)
+export function drawDepthHaze(_frame: Frame): void {
+  // Folded into getVignetteCanvas() for 3x frame-rate parity.
 }
 
 /** The toll flash on a depth milestone: a pressure wave, not a strobe. */
