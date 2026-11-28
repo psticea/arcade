@@ -306,6 +306,33 @@ describe('BALLAST start hold and physics', () => {
     expect(clearedByAdvice).toBeGreaterThan(clearedByHalf)
   })
 
+  it('formats sub-human counterfactual shifts (< 0.08s) as an actionable beat (~0.1s)', () => {
+    const state = liveState(12)
+    state.death = {
+      x: 50, depth: 300, vx: -15, pull: 'right', gravity: 120,
+      stoppingX: 49, brakeTime: 0.02, neededDepth: 1,
+      counterfactualFound: true, safeArc: [], hitSide: 'left',
+      hitKind: 'tooth', cause: 'tooth_late_flip', multiplierAtDeath: 2.0,
+    }
+    const recap = summaryFor(state)
+    expect(recap).toContain('a beat (~0.1s)')
+    expect(recap).toContain('3m higher')
+    expect(recap).not.toContain('0.02s')
+  })
+
+  it('shuffles deep-shaft chapter order across runs while remaining deterministic per seed', () => {
+    const firstKinds = new Set<string>()
+    for (let seed = 0; seed < 20; seed++) {
+      const a = liveState(seed)
+      const b = liveState(seed)
+      generateTo(a, 1400, createRng(seed + 1))
+      generateTo(b, 1400, createRng(seed + 1))
+      expect(a.zones).toEqual(b.zones)
+      if (a.zones[0]) firstKinds.add(a.zones[0].kind)
+    }
+    expect(firstKinds.size).toBeGreaterThanOrEqual(2)
+  })
+
   it('generates deep-shaft pace chapters (narrow, current, dark) with reachable gaps', () => {
     const state = liveState(7)
     generateTo(state, 2400, createRng(8))
@@ -805,5 +832,82 @@ describe('BALLAST balance — no policy may dominate', () => {
     const balanced = avg(8)
     expect(balanced).toBeGreaterThan(avg(5))
     expect(balanced).toBeGreaterThan(avg(16))
+  })
+
+  it('hooking every tight censer after clearing the tip stays within ±15% of ignoring them at 200 ms, and cautious+tight never beats balanced', () => {
+    const makeHookPilot = (margin: number, seed: number, hookTight: boolean): Pilot => {
+      const rng = createRng(seed + 7000)
+      let since = 0
+      let pending = -1
+      return (state, dt) => {
+        if (pending >= 0) {
+          pending -= dt
+          if (pending < 0) {
+            pending = -1
+            since = 0
+            return true
+          }
+        }
+        since += dt
+        if (since < 0.05 || pending >= 0) return false
+        since = 0
+        const nx = nextObstacle(state)
+        let target = SHAFT_WIDTH / 2
+        if (nx) {
+          const ch = obstacleChannel(nx, state.zones)
+          if (nx.kind === 'arch') {
+            const sl = ch.left + PLAYER_RADIUS
+            const sr = ch.right - PLAYER_RADIUS
+            const mid = (sl + sr) / 2
+            target = nx.side === 'left' ? Math.min(mid, sl + margin) : Math.max(mid, sr - margin)
+          } else {
+            target = nx.side === 'left'
+              ? Math.min(SHAFT_WIDTH - PLAYER_RADIUS, ch.left + PLAYER_RADIUS + margin)
+              : Math.max(PLAYER_RADIUS, ch.right - PLAYER_RADIUS - margin)
+          }
+        }
+        if (hookTight) {
+          let sh: (typeof state.shrines)[number] | undefined
+          for (const candidate of state.shrines) {
+            if (candidate.claimed || candidate.tier !== 'tight' || candidate.depth < state.depth - 2) continue
+            if (!sh || candidate.depth < sh.depth) sh = candidate
+          }
+          if (sh && sh.depth - state.depth < 40) {
+            const spur = state.obstacles.find((o) => Math.abs(o.depth + o.height + 11 - sh!.depth) < 0.01)
+            const lead = state.depth + state.sinkSpeed * 0.3
+            if (spur && lead > spur.depth + spur.height * 0.55) target = sh.x
+          }
+        }
+        const g = lateralGravityAt(state.depth)
+        const cur = currentForceAt(state.zones, state.depth)
+        const dir = state.pull === 'right' ? 1 : -1
+        const vx = Math.max(-52, Math.min(52, state.vx + (dir * g + cur) * 0.2))
+        const x = state.x + ((state.vx + vx) / 2) * 0.2 + rng.range(-4, 4)
+        const gb = Math.max(5, g - Math.sign(vx) * cur)
+        const stop = x + Math.sign(vx) * (vx * vx) / (2 * gb)
+        const want = (state.pull === 'right' && stop > target) || (state.pull === 'left' && stop < target)
+        if (want) pending = Math.max(0, 0.2 + rng.range(-0.06, 0.06))
+        return false
+      }
+    }
+
+    const avg = (margin: number, hookTight: boolean) => {
+      let total = 0
+      const seeds = 40
+      for (let s = 0; s < seeds; s++) {
+        total += playPilot(makeHookPilot(margin, s, hookTight), s, 180).score
+      }
+      return total / seeds
+    }
+
+    const balancedIgnore = avg(8, false)
+    const balancedTight = avg(8, true)
+    const cautiousTight = avg(16, true)
+
+    // Hooking every tight censer at 200 ms must stay within ±15% of ignoring them (a real trade-off, never a free double-score).
+    expect(balancedTight).toBeGreaterThanOrEqual(balancedIgnore * 0.85)
+    expect(balancedTight).toBeLessThanOrEqual(balancedIgnore * 1.15)
+    // Cautious play + tight censers must not overtake balanced stone-riding.
+    expect(cautiousTight).toBeLessThanOrEqual(balancedIgnore * 1.02)
   })
 })

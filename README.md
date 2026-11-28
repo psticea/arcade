@@ -127,11 +127,11 @@ or hold one more beat*. Two flips inside 150 ms count as one, telegraphed by a
 closing amber arc around the bell, letting you nudge your line without losing
 the multiplier. Deeper down, narrow pointed arches, off-line votive censers
 (wall-alcove detours or high-payout pockets tucked beneath a spur's lower arch),
-and deep-shaft chapters (narrowing Choir naves, lateral undertow currents, and
-lantern-only abyssal stretches) shift the rhythm. On impact, the deterministic
-sim replays the last second to find the latest flip that would have cleared,
-drawing the counterfactual safe arc during the epitaph beat and reporting the
-exact timing in the recap.
+and deep-shaft chapters in a shuffled order per run (narrowing Choir naves,
+strong lateral undertow currents, and lantern-only abyssal stretches) shift the
+rhythm. On impact, the deterministic sim replays the last second to find the
+latest flip that would have cleared, drawing the counterfactual safe arc during
+the epitaph beat and reporting actionable timing in the recap.
 
 Modes: **DESCENT**, and **DAILY** (everyone descends the same cathedral).
 

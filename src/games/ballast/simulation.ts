@@ -60,25 +60,25 @@ export const MAX_REACH = 60
 
 export const ARCH_UNLOCK_DEPTH = 260
 export const SHRINE_UNLOCK_DEPTH = 175
-/** Tight under-spur censers: hang in the pocket beneath a spur's lower arch — off the default line, big reward for hooking under after clearing. */
-export const SHRINE_TIGHT_OFFSET = 0.0
-export const SHRINE_TIGHT_RADIUS = 6.4
-export const SHRINE_TIGHT_BONUS = 400
-export const SHRINE_TIGHT_MULT = 1.1
+/** Tight under-spur censers: tucked deeper under a spur's lower overhang with modest risk-matched payout. */
+export const SHRINE_TIGHT_OFFSET = -7.5
+export const SHRINE_TIGHT_RADIUS = 5.4
+export const SHRINE_TIGHT_BONUS = 135
+export const SHRINE_TIGHT_MULT = 0.4
 /** Wall-alcove censers: sit along the opposite wall for a deliberate detour. */
 export const SHRINE_ALCOVE_OFFSET = 9.5
-export const SHRINE_ALCOVE_RADIUS = 6.4
-export const SHRINE_ALCOVE_BONUS = 200
-export const SHRINE_ALCOVE_MULT = 0.72
+export const SHRINE_ALCOVE_RADIUS = 6.2
+export const SHRINE_ALCOVE_BONUS = 155
+export const SHRINE_ALCOVE_MULT = 0.45
 export const SHRINE_PICKUP_RADIUS = SHRINE_TIGHT_RADIUS
 export const SHRINE_BASE_BONUS = SHRINE_TIGHT_BONUS
 export const SHRINE_MULTIPLIER_BOOST = SHRINE_TIGHT_MULT
 
-/** Deep-shaft chapters (past ~520 m) introduce pace changes on a deterministic cycle. */
+/** Deep-shaft chapters (past ~520 m) introduce pace changes in a per-run shuffled order. */
 export const FIRST_ZONE_DEPTH = 520
 export const NARROW_INSET = 9
 export const NARROW_RAMP_METRES = 36
-export const CURRENT_ACCEL = 24
+export const CURRENT_ACCEL = 48
 export const CURRENT_RAMP_METRES = 24
 
 export type ZoneKind = 'narrow' | 'current' | 'dark'
@@ -339,6 +339,7 @@ export interface BallastState {
   generatedTo: number
   zoneGeneratedTo: number
   zoneCycle: number
+  zoneOrder: ZoneKind[]
   lastSide: 'left' | 'right'
   sameSideRun: number
   sinceArch: number
@@ -373,6 +374,7 @@ export function createState(rng: Rng, options: CreateStateOptions = {}): Ballast
     generatedTo: 0,
     zoneGeneratedTo: FIRST_ZONE_DEPTH,
     zoneCycle: 0,
+    zoneOrder: shuffleZones(rng),
     lastSide: 'left',
     sameSideRun: 0,
     sinceArch: 0,
@@ -390,14 +392,27 @@ export function createState(rng: Rng, options: CreateStateOptions = {}): Ballast
   return state
 }
 
-const ZONE_ORDER: readonly ZoneKind[] = ['narrow', 'current', 'dark']
+function shuffleZones(rng: Rng): ZoneKind[] {
+  const bag: ZoneKind[] = ['narrow', 'current', 'dark']
+  for (let i = bag.length - 1; i > 0; i--) {
+    const j = Math.floor(rng.next() * (i + 1))
+    const tmp = bag[i]!
+    bag[i] = bag[j]!
+    bag[j] = tmp
+  }
+  return bag
+}
 
-/** Generate deep-shaft pace-change zones ahead of `depth` before placing obstacles inside them. */
+/** Generate deep-shaft pace-change zones ahead of `depth` in a shuffled bag order per run. */
 function generateZonesTo(state: BallastState, depth: number, rng: Rng): void {
   while (state.zoneGeneratedTo < depth) {
     const startDepth = state.zoneGeneratedTo + rng.range(10, 45)
     const length = 165 + rng.range(0, 45)
-    const kind = ZONE_ORDER[state.zoneCycle % ZONE_ORDER.length] ?? 'narrow'
+    const idx = state.zoneCycle % state.zoneOrder.length
+    if (idx === 0 && state.zoneCycle > 0) {
+      state.zoneOrder = shuffleZones(rng)
+    }
+    const kind = state.zoneOrder[idx] ?? 'narrow'
     state.zoneCycle += 1
 
     const strength = kind === 'narrow'
@@ -976,13 +991,16 @@ function diagnoseDeath(
   }
 }
 
-/** Format counterfactual lateness without clustering on coarse 0.1 s buckets. */
-function formatSeconds(sec: number): string {
-  const clamped = Math.max(0.02, sec)
-  return clamped < 0.5 ? clamped.toFixed(2) : clamped.toFixed(1)
+/** Format counterfactual lateness in actionable human terms (no sub-human "0.02s / 1m"). */
+function formatTimingAdvice(sec: number, metres: number): { timing: string; metres: number } {
+  if (sec < 0.08) {
+    return { timing: 'a beat (~0.1s)', metres: Math.max(3, metres) }
+  }
+  const label = sec < 0.5 ? `${sec.toFixed(2)}s` : `${sec.toFixed(1)}s`
+  return { timing: label, metres: Math.max(2, metres) }
 }
 
-/** Specific, counterfactual end-of-run sentence naming what happened and exact timing needed. */
+/** Specific, counterfactual end-of-run sentence naming what happened and actionable timing needed. */
 export function summaryFor(state: BallastState): string {
   const depth = Math.floor(state.depth)
   const best = `Best hold x${state.bestMultiplier.toFixed(1)}`
@@ -995,21 +1013,20 @@ export function summaryFor(state: BallastState): string {
   if (!death) {
     return `${depth}m descended — ${tail}`
   }
-  const lateSec = formatSeconds(death.brakeTime)
-  const extraM = death.neededDepth
+  const { timing, metres: extraM } = formatTimingAdvice(death.brakeTime, death.neededDepth)
   switch (death.cause) {
     case 'wall_no_flip':
-      return `Pulled into the ${death.hitSide} wall at ${depth}m — flipping ${lateSec}s earlier (${extraM}m higher) clears it. ${tail}`
+      return `Pulled into the ${death.hitSide} wall at ${depth}m — flipping ${timing} earlier (${extraM}m higher) clears it. ${tail}`
     case 'wall_late_flip':
-      return `Flipped ${lateSec}s too late for the ${death.hitSide} wall at ${depth}m — ${extraM}m higher clears it. ${tail}`
+      return `Flipped ${timing} too late for the ${death.hitSide} wall at ${depth}m — ${extraM}m higher clears it. ${tail}`
     case 'tooth_late_flip':
-      return `Flipped ${lateSec}s too late for the spur at ${depth}m — ${extraM}m higher clears it. ${tail}`
+      return `Flipped ${timing} too late for the spur at ${depth}m — ${extraM}m higher clears it. ${tail}`
     case 'tooth_into_stone':
-      return `Drifted into the spur at ${depth}m — flipping ${lateSec}s earlier (${extraM}m higher) clears it. ${tail}`
+      return `Drifted into the spur at ${depth}m — flipping ${timing} earlier (${extraM}m higher) clears it. ${tail}`
     case 'rode_too_tight':
-      return `Rode too tight on a x${death.multiplierAtDeath.toFixed(1)} line at ${depth}m — flipping ${lateSec}s earlier (${extraM}m higher) banks it. ${tail}`
+      return `Rode too tight on a x${death.multiplierAtDeath.toFixed(1)} line at ${depth}m — flipping ${timing} earlier (${extraM}m higher) banks it. ${tail}`
     case 'arch_clipped':
-      return `Clipped the arch pier at ${depth}m — flipping ${lateSec}s earlier (${extraM}m higher) threads the gate. ${tail}`
+      return `Clipped the arch pier at ${depth}m — flipping ${timing} earlier (${extraM}m higher) threads the gate. ${tail}`
   }
 }
 

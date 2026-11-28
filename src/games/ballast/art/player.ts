@@ -581,8 +581,9 @@ export function drawDeathDiagnostic(frame: Frame, state: BallastState): void {
     ctx.lineWidth = 1.6
     ctx.stroke()
 
-    const secText = death.brakeTime < 0.5 ? death.brakeTime.toFixed(2) : death.brakeTime.toFixed(1)
-    const tag = `FLIP −${secText}s`
+    const tag = death.brakeTime < 0.08
+      ? 'FLIP ~0.1s EARLIER'
+      : `FLIP −${death.brakeTime < 0.5 ? death.brakeTime.toFixed(2) : death.brakeTime.toFixed(1)}s`
     const tagSize = Math.max(11, Math.min(14, Math.round(frame.scale * 3.4)))
     ctx.font = `700 ${tagSize}px Orbitron, ui-monospace, monospace`
     ctx.textAlign = 'center'

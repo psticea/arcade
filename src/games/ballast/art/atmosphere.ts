@@ -277,6 +277,15 @@ function getVignetteCanvas(width: number, height: number): HTMLCanvasElement {
     vctx.fillStyle = gradient
     vctx.fillRect(0, 0, cw, ch)
 
+    // Subtle top header scrim so the HUD stays legible even when a bright
+    // stained-glass bay scrolls behind it on a 360px phone.
+    const head = vctx.createLinearGradient(0, 0, 0, ch * 0.15)
+    head.addColorStop(0, 'rgba(2,8,12,0.62)')
+    head.addColorStop(0.6, 'rgba(2,8,12,0.28)')
+    head.addColorStop(1, 'rgba(2,8,12,0)')
+    vctx.fillStyle = head
+    vctx.fillRect(0, 0, cw, ch * 0.15)
+
     // Soft bottom depth haze + grounding scrim folded into the same cached layer
     // so bottom touch prompts stay crisp without an extra full-screen pass.
     const foot = vctx.createLinearGradient(0, ch * 0.62, 0, ch)
