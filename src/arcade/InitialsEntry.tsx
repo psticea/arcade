@@ -82,7 +82,7 @@ export function InitialsEntry({ score, onSubmit, touch, initial, armed = true }:
   return (
     <div className="overlay" data-settling={armed ? undefined : 'true'}>
       <p className="overlay-kicker">NEW HIGH SCORE</p>
-      <p className="overlay-title">{formatScore(score)}</p>
+      <p className="overlay-title is-score">{formatScore(score)}</p>
       <div className="initials">
         {lettersRef.current.map((letterIndex, i) => {
           const character = ALPHABET[letterIndex] ?? 'A'

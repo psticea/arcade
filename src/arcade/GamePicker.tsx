@@ -12,7 +12,7 @@ interface Props {
 }
 
 /**
- * The home page: five cabinets.
+ * The home page: four cabinets.
  *
  * Driven by the keyboard, but every control is also a real button, because a
  * touch device has no arrow keys and no space bar. Starting a game is an
@@ -67,7 +67,7 @@ export function GamePicker({ onSelect }: Props) {
       <header className="picker-head">
         <h1 className="picker-title">ARCADE</h1>
         <p className="picker-sub">
-          {touch ? 'Five cabinets. Pick one and play.' : 'Five cabinets. Arrow keys and space. Nothing else.'}
+          {touch ? 'Four cabinets. Pick one and play.' : 'Four cabinets. Arrow keys and space. Nothing else.'}
         </p>
       </header>
 

@@ -255,7 +255,7 @@ export function GameHost({ game, modeId, onExit }: Props) {
       {phase === 'gameover' && result && (
         <div className="overlay" data-settling={armed ? undefined : 'true'}>
           <p className="overlay-kicker">{game.name} · {modeName}</p>
-          <p className="overlay-title">{formatScore(result.score)}</p>
+          <p className="overlay-title is-score">{formatScore(result.score)}</p>
           <p className="overlay-body">{result.summary}</p>
           <ul className="stat-list">
             {result.stats.map((stat) => (
