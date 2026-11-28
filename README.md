@@ -84,14 +84,16 @@ the family waddles at the pace of its littlest member (every duckling slows each
 hop), and every duckling is one more square of line still standing in the road or
 riding the river behind Mama, with nowhere safe to wait. A caught duckling runs
 back to its nest and everyone behind it panics and follows, so a hit near the
-front can cost most of the family — but never one of Mama's lives. A bump on Mama
+front can cost most of the family — but never one of Mama's lives. Each one that
+runs home does take 1,500 off the level's clear bonus, so a careful player's best
+line is usually three, not five. A bump on Mama
 sends the whole line back. SPACE flaps two squares over whatever is in between — a
 dashed ring shows where — and the line follows her footprints, so it skips that
 square too.
 
-The board is portrait and built for a phone: swipe anywhere to hop (keep
-dragging to keep hopping), tap to hop the way Mama faces, FLAP under the right
-thumb. The art is a sunny storybook park with ink outlines — cars with headlight
+The board is portrait and built for a phone: one swipe anywhere is one hop (keep
+the finger down to keep hopping), tap to hop the way Mama faces, FLAP under the
+right thumb. The art is a sunny storybook park with ink outlines — cars with headlight
 eyes and grins, grumpy trucks, sleepy turtles that turn orange and sweat before
 they dive, and ducklings that wave when Mama comes close.
 
@@ -202,10 +204,10 @@ would not show up while playing the game the way it was meant to be played:
   proves the flight model is actually flyable rather than merely coherent.
 - **WADDLE** — a lookahead bot must get all five ducklings home on level 1 on at
   least 14 of 20 seeds; every generated lane gap, including the one across the
-  wrap, must stay inside its bounds; and headless runs assert that **no family
-  size dominates** — single file is safe but scores least, the full line of five
-  loses far more ducklings and is not the quickest even in calm traffic, and in
-  busy traffic a line of two outscores it.
+  wrap, must stay inside its bounds; and a careful lookahead bot asserts that
+  **no family size dominates** — over a 150-second session a line of three
+  outscores both two and five, because the full line loses several times as
+  many ducklings and each one costs clear bonus.
 - **BALLAST** — headless policy runs assert that **no strategy dominates**: sitting
   in the safe centre scores almost nothing, micro-flipping loses to a committed
   line, spamming the double-flip loses to using it sparingly, and both the

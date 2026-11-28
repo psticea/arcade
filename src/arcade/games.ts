@@ -128,19 +128,19 @@ export const GAMES: GameDefinition[] = [
     briefing: {
       story: 'Mama Duck lives in the pond. Her five ducklings are stuck in their nests on the far bank — across a river of rapids and a busy road.',
       goal: 'Hop across and land on nests: each duckling joins a line that follows in your footsteps. Lead them into the pond. Get all five home to clear the level.',
-      ends: 'A car or truck bumps Mama, or the rapids sweep her away: she loses a life and the whole line runs back to the nests. If a duckling is caught, it and every duckling behind it run back to their nests — but Mama keeps her life. Three lives; extra ones at 20,000 and every 40,000 after, up to five.',
+      ends: 'A car or truck bumps Mama, or the rapids sweep her away: she loses a life and the whole line runs back to the nests. If a duckling is caught, it and every duckling behind it run back to their nests — but Mama keeps her life. Three lives; an extra one at 25,000 and again each time your score doubles, up to five.',
       scoring: [
         'Bigger families pay far more: a line of 1, 2, 3, 4 or 5 that makes it into the pond together pays 500, 2,000, 4,500, 8,000 or 12,500.',
         'Only the ducklings that make it count, and a hit breaks the line there — so a long line can lose most of its family at once.',
         'Each duckling you pick up: 100.',
-        'Getting everyone home pays a bonus that starts at 10,000 and ticks down while you play.',
+        'Getting everyone home pays a bonus that starts at 10,000 and ticks down while you play. Every duckling that runs back to its nest takes 1,500 off it.',
         'Everything is multiplied by the level number.',
       ],
       controls: [
-        { keys: '← → ↑ ↓', touchKeys: 'SWIPE', action: 'Hop one square. Hold a key to keep hopping; on a phone, keep dragging to keep hopping, or tap to hop the way Mama faces. In the river, stand on logs and turtles — they carry you along.', hold: true },
+        { keys: '← → ↑ ↓', touchKeys: 'SWIPE', action: 'Hop one square. Hold a key to keep hopping. On a phone, one swipe is one hop — keep your finger down after a swipe to keep hopping — or tap to hop the way Mama faces. In the river, stand on logs and turtles — they carry you along.', hold: true },
         { keys: 'SPACE', touchKeys: 'FLAP', action: 'Flap two squares the way Mama faces — the dashed ring shows where — sailing over whatever is in between. Your line follows your footprints, so it skips that square too. Recharges in under two seconds.' },
       ],
-      tip: 'A family waddles at the pace of its littlest member: every duckling in the line makes each hop slower, and the line has nowhere safe to wait. In calm traffic a long line pays; when it gets busy, two or three at a time often scores more.',
+      tip: 'A family waddles at the pace of its littlest member: every duckling in the line makes each hop slower, and the line has nowhere safe to wait. Every duckling you lose also costs bonus. A line of three is the steady choice; five pays 25× if you can keep them all.',
     },
     load: () => import('../games/waddle/index.ts'),
   },

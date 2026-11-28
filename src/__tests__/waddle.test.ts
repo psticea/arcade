@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { createRng } from '../lib/prng.ts'
 import {
-  BUMP_TIME, COLS, FINAL_BUMP_TIME, FLAP_RECHARGE, HOP_PER_DUCKLING, MEDIAN_ROW, NEST_COLS, NEST_ROW, POINTS, POND_ROW, RING,
+  BUMP_TIME, COLS, FINAL_BUMP_TIME, FIRST_EXTRA_LIFE, FLAP_RECHARGE, HOP_PER_DUCKLING, MEDIAN_ROW, NEST_COLS, NEST_ROW, POINTS, POND_ROW, RING,
   clearBonus, createState, flapTarget, gapBounds, hopTime, laneAt, levelParams, setupLevel, step, supportAt,
   type Dir, type WaddleEvents, type WaddleInput, type WaddleState,
 } from '../games/waddle/simulation.ts'
@@ -459,8 +459,39 @@ describe('WADDLE family', () => {
     expect(clearBonus(state)).toBe(POINTS.clearStart)
     state.levelTime = 50
     expect(clearBonus(state)).toBe(POINTS.clearStart - 50 * POINTS.clearDrainPerSecond)
+    state.levelLost = 2
+    expect(clearBonus(state)).toBe(POINTS.clearStart - 50 * POINTS.clearDrainPerSecond - 2 * POINTS.clearLostPenalty)
     state.levelTime = 1e6
     expect(clearBonus(state)).toBe(POINTS.clearFloor)
+  })
+
+  it('every duckling that runs home costs clear bonus', () => {
+    const state = playing()
+    clearLanes(state)
+    place(state, MID, POND_ROW - 1)
+    state.line = [0, 1].map((i) => ({
+      x: MID, y: POND_ROW - 2 - i, fromX: MID, fromY: POND_ROW - 2 - i, hop: 1, hopTime: 0.13, flying: false, nest: i, fresh: false,
+    }))
+    state.nests[0] = state.nests[1] = 'following'
+    const before = clearBonus(state)
+    parkCar(state, POND_ROW - 2, MID)
+    run(state, 0.02)
+    expect(state.levelLost).toBe(2)
+    expect(clearBonus(state)).toBeLessThanOrEqual(before - 2 * POINTS.clearLostPenalty)
+  })
+
+  it('extra lives come at 25,000 and then each time the score doubles', () => {
+    const state = playing()
+    clearLanes(state)
+    place(state, MID, POND_ROW - 1)
+    state.lives = 1
+    state.score = FIRST_EXTRA_LIFE - 100
+    state.line = [{ x: MID, y: POND_ROW - 2, fromX: MID, fromY: POND_ROW - 2, hop: 1, hopTime: 0.13, flying: false, nest: 0, fresh: false }]
+    state.nests[0] = 'following'
+    const log = [...hop(state, DOWN), ...run(state, 1)]
+    expect(log.some((e) => e.extraLife)).toBe(true)
+    expect(state.lives).toBe(2)
+    expect(state.nextExtraLife).toBe(FIRST_EXTRA_LIFE * 2)
   })
 })
 
@@ -491,7 +522,8 @@ describe('WADDLE determinism', () => {
 const BOT_DT = 1 / 60
 const LOOK_DT = BOT_DT
 
-function playBot(seed: number, family: number, level = 1, seconds = 240) {
+/** untilClear stops at the first cleared level; otherwise the bot plays on through levels for seconds. */
+function playBot(seed: number, family: number, level = 1, seconds = 240, untilClear = true, look = 36, lossPenalty = 4) {
   const rng = createRng(seed)
   const state = createState(rng)
   state.level = level
@@ -499,13 +531,13 @@ function playBot(seed: number, family: number, level = 1, seconds = 240) {
   let fetching = true
   let cleared = false
   let cooldown = 0
-  for (let i = 0; i < seconds / BOT_DT && state.phase !== 'over' && !cleared; i++) {
+  for (let i = 0; i < seconds / BOT_DT && state.phase !== 'over' && !(cleared && untilClear); i++) {
     let input = NONE
     const waiting = state.nests.map((s, n) => (s === 'waiting' ? n : -1)).filter((n) => n >= 0)
     if (fetching && (state.line.length >= family || waiting.length === 0)) fetching = false
     if (!fetching && state.line.length === 0 && waiting.length > 0) fetching = true
     if (state.phase === 'play' && state.duck.hop >= 1 && cooldown <= 0) {
-      input = botMove(state, fetching, waiting)
+      input = botMove(state, fetching, waiting, look, lossPenalty)
       cooldown = input.turn ? 0 : 3
     }
     cooldown -= 1
@@ -515,7 +547,7 @@ function playBot(seed: number, family: number, level = 1, seconds = 240) {
   return { cleared, time: state.levelTime, score: state.score, lost: state.stats.lost, bumps: state.stats.bumps, delivered: state.stats.delivered }
 }
 
-function botMove(state: WaddleState, fetching: boolean, waiting: number[]): WaddleInput {
+function botMove(state: WaddleState, fetching: boolean, waiting: number[], look: number, lossPenalty: number): WaddleInput {
   const d = state.duck
   // Cross the river away from the edges, where logs carry you off; walk the safe bank to the nest.
   const inland = (x: number) => Math.max(2, Math.min(COLS - 3, x))
@@ -534,10 +566,10 @@ function botMove(state: WaddleState, fetching: boolean, waiting: number[]): Wadd
     const rng = createRng(1)
     let bumped = false
     step(copy, { dx: 0, dy: 0, turn: dir }, LOOK_DT, rng)
-    for (let i = 0; i < 36 && !bumped; i++) bumped = step(copy, NONE, LOOK_DT, rng).bumped !== undefined || copy.phase === 'bumped'
+    for (let i = 0; i < look && !bumped; i++) bumped = step(copy, NONE, LOOK_DT, rng).bumped !== undefined || copy.phase === 'bumped'
     if (bumped) continue
     const lost = copy.stats.lost - state.stats.lost
-    const cost = Math.abs(copy.duck.y - ty) * 3 + Math.abs(copy.duck.x - tx) + (dir === null ? 0.5 : 0) + lost * 4
+    const cost = Math.abs(copy.duck.y - ty) * 3 + Math.abs(copy.duck.x - tx) + (dir === null ? 0.5 : 0) + lost * lossPenalty
     if (cost < bestCost) {
       bestCost = cost
       best = dir
@@ -552,19 +584,15 @@ describe('WADDLE playability', () => {
     expect(results.filter((r) => r.cleared).length).toBeGreaterThanOrEqual(14)
   })
 
-  it('no family size dominates: the best line length changes with the traffic', () => {
-    const seeds = Array.from({ length: 10 }, (_, seed) => seed)
-    const sum = (rs: ReturnType<typeof playBot>[], k: 'lost' | 'score' | 'time') => rs.reduce((a, r) => a + r[k], 0)
-    const at = (level: number, family: number) => seeds.map((s) => playBot(s, family, level))
-    const calm = { one: at(1, 1), two: at(1, 2), five: at(1, 5) }
-    const busy = { two: at(7, 2), five: at(7, 5) }
-    // Single file is the safe choice: it barely loses anyone, but scores least.
-    expect(sum(calm.one, 'lost')).toBeLessThan(sum(calm.five, 'lost'))
-    expect(sum(calm.one, 'score')).toBeLessThan(sum(calm.two, 'score'))
-    // The full line costs far more ducklings, and even in calm traffic it is not the quickest way home...
-    expect(sum(calm.five, 'lost')).toBeGreaterThan(sum(calm.two, 'lost') + seeds.length)
-    expect(sum(calm.five, 'time')).toBeGreaterThan(sum(calm.two, 'time'))
-    // ...and in busy traffic a shorter line outscores it.
-    expect(sum(busy.two, 'score')).toBeGreaterThan(sum(busy.five, 'score'))
-  })
-})
+  it('no family size dominates: a careful bot scores most with a middling line', () => {
+    // A careful player looks well ahead and hates losing ducklings.
+    const seeds = Array.from({ length: 6 }, (_, seed) => seed)
+    const session = (family: number) => seeds.map((s) => playBot(s, family, 1, 150, false, 80, 25))
+    const total = (rs: ReturnType<typeof playBot>[], k: 'score' | 'lost') => rs.reduce((a, r) => a + r[k], 0)
+    const [two, three, five] = [session(2), session(3), session(5)]
+    // Longer lines pay more per trip, so three beats two...
+    expect(total(three, 'score')).toBeGreaterThan(total(two, 'score'))
+    // ...but the full line loses far more ducklings, and each one costs clear bonus, so it scores less than three.
+    expect(total(five, 'lost')).toBeGreaterThan(total(three, 'lost') * 3)
+    expect(total(three, 'score')).toBeGreaterThan(total(five, 'score'))
+  })})

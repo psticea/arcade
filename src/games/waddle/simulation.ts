@@ -37,8 +37,8 @@ export const RING = COLS + 7
 
 export const START_LIVES = 3
 export const MAX_LIVES = 5
-export const FIRST_EXTRA_LIFE = 20_000
-export const EXTRA_LIFE_EVERY = 40_000
+/** Extra lives at 25,000, then each time the score doubles, so a long run cannot stockpile them. */
+export const FIRST_EXTRA_LIFE = 25_000
 
 export const HOP_TIME = 0.13
 /** A family waddles at the pace of its littlest member: each duckling in the line slows every hop. */
@@ -71,6 +71,8 @@ export const POINTS = {
   clearStart: 10_000,
   clearFloor: 2_000,
   clearDrainPerSecond: 60,
+  /** Every duckling that runs back to its nest takes this off the level's clear bonus. */
+  clearLostPenalty: 1_500,
 } as const
 
 export type LaneKind = 'car' | 'truck' | 'log' | 'turtle'
@@ -146,6 +148,8 @@ export interface WaddleState {
   phaseTimer: number
   /** Seconds of play on this level; the clear bonus counts down with it. */
   levelTime: number
+  /** Ducklings that ran back to their nests on this level; each one costs clear bonus. */
+  levelLost: number
   /** Seconds since the level was laid out; drives the lanes and the dive cycle. */
   clock: number
   elapsed: number
@@ -203,7 +207,7 @@ export function isRoad(row: number): boolean {
 /** Difficulty for a level, in one place so the briefing can quote it. */
 export function levelParams(level: number) {
   return {
-    speed: Math.min(2.2, 1 + 0.12 * (level - 1)),
+    speed: Math.min(2.6, 1 + 0.12 * (level - 1)),
     divers: level >= 2,
     shortLogs: level >= 4,
     roadGap: Math.max(2.0, 2.6 - 0.08 * (level - 1)),
@@ -305,6 +309,7 @@ export function createState(rng: Rng): WaddleState {
     phase: 'ready',
     phaseTimer: READY_TIME,
     levelTime: 0,
+    levelLost: 0,
     clock: 0,
     elapsed: 0,
     stats: { delivered: 0, biggestFamily: 0, bumps: 0, lost: 0, levelsCleared: 0, flaps: 0 },
@@ -319,6 +324,7 @@ export function setupLevel(state: WaddleState, rng: Rng): void {
   state.line = []
   state.trip = 0
   state.levelTime = 0
+  state.levelLost = 0
   state.clock = 0
   state.flap = 1
   state.phase = 'ready'
@@ -645,14 +651,14 @@ function clearIfAllHome(state: WaddleState, events: WaddleEvents): void {
 
 /** What clearing the level right now would pay. */
 export function clearBonus(state: WaddleState): number {
-  const ticked = POINTS.clearStart - POINTS.clearDrainPerSecond * state.levelTime
+  const ticked = POINTS.clearStart - POINTS.clearDrainPerSecond * state.levelTime - POINTS.clearLostPenalty * state.levelLost
   return Math.max(POINTS.clearFloor, Math.round(ticked / 10) * 10) * state.level
 }
 
 function addScore(state: WaddleState, points: number, events: WaddleEvents): void {
   state.score += points
   while (state.score >= state.nextExtraLife) {
-    state.nextExtraLife += EXTRA_LIFE_EVERY
+    state.nextExtraLife *= 2
     if (state.lives < MAX_LIVES) {
       state.lives += 1
       events.extraLife = true
@@ -708,6 +714,7 @@ function checkDanger(state: WaddleState, events: WaddleEvents): void {
     for (const f of fled) {
       state.nests[f.nest] = 'waiting'
       state.stats.lost += 1
+      state.levelLost += 1
       events.lost.push({ nest: f.nest, ...hopperPosition(f), cause: caught, hit: f === dl })
     }
     return

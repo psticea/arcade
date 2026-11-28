@@ -282,7 +282,7 @@ function drawNests(ctx: CanvasRenderingContext2D, state: WaddleState, view: View
     const s = state.nests[i]
     if (s === 'waiting' && !view.runaways.some((r) => r.nest === i)) {
       const near = Math.abs(mama.x - col) < 2.5 && mama.y < 3
-      drawDuckling(ctx, x, y - T * 0.22, T * 0.2, {
+      drawDuckling(ctx, x, y - T * 0.24, T * 0.22, {
         facingLeft: mama.x < col, mood: near ? 'excited' : 'waiting', time: view.time + i * 0.7, flat: true,
       })
     } else if (s === 'home') {
@@ -319,7 +319,7 @@ function drawLineDuckling(ctx: CanvasRenderingContext2D, state: WaddleState, vie
   const scared = danger(state, dl)
   const x = (pos.x + 0.5 + nudge) * T
   const y = (pos.y + 0.6) * T
-  drawDuckling(ctx, x, y, T * 0.2, {
+  drawDuckling(ctx, x, y, T * 0.24, {
     facingLeft: view.lineLeft.get(dl.nest) ?? false,
     mood: scared ? 'scared' : 'following',
     time: view.time + dl.nest * 0.9,
@@ -394,7 +394,7 @@ function drawRunaways(ctx: CanvasRenderingContext2D, view: View, T: number): voi
     const col = NEST_COLS[r.nest] ?? 0
     const x = r.x + (col - r.x) * ease
     const y = r.y + (NEST_ROW - r.y) * ease
-    drawDuckling(ctx, (x + 0.5) * T, (y + 0.6) * T, T * 0.2, {
+    drawDuckling(ctx, (x + 0.5) * T, (y + 0.6) * T, T * 0.24, {
       facingLeft: col < r.x, mood: 'scared', time: view.time * 1.5,
       lift: Math.abs(Math.sin(t * Math.PI * 6)) * T * 0.18,
     })
