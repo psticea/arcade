@@ -35,6 +35,12 @@ export interface DescentFrame {
   insetBottom: number
   /** Landscape phone: the thumb controls sit in the side corners, not along the bottom. */
   sideControls: boolean
+  /** Coarse-pointer / high-DPR screen (phone): bake rock sharper and trim light res. */
+  coarse: boolean
+  /** Honour prefers-reduced-motion: no flashing stripes, pulses or screen flashes. */
+  reducedMotion: boolean
+  /** False when the cached light map is reused unchanged this frame. */
+  drawLight: boolean
 }
 
 export interface WorldCamera {
@@ -79,10 +85,10 @@ export function toScreen(
 /** Run `draw` inside the world transform on all three passes' contexts. */
 export function inWorld(frame: DescentFrame, camera: WorldCamera, draw: () => void): void {
   pushWorld(frame.ctx, camera)
-  pushWorld(frame.light, camera)
+  if (frame.drawLight) pushWorld(frame.light, camera)
   pushWorld(frame.glow, camera)
   draw()
   popWorld(frame.glow)
-  popWorld(frame.light)
+  if (frame.drawLight) popWorld(frame.light)
   popWorld(frame.ctx)
 }

@@ -5,47 +5,62 @@ import {
   type Terrain,
 } from '../simulation.ts'
 import { hash2, hash3, fbm2 } from '../../../lib/noise.ts'
-import { css, shade } from './palette.ts'
+import { css, shade, LAMP, EXHAUST, APPROACH_GOOD, TIER_8, type Rgb } from './palette.ts'
 import type { DescentFrame } from './frame.ts'
-import { stampGlow } from './sprites.ts'
+import { plumeSprite, stampGlow } from './sprites.ts'
 
 /**
  * The cave.
  *
- * Rock is drawn as a solid mass with a lit arris along the edge it turns to the
- * open air, bedding planes that follow the contour, and mineral seams that are
- * the only saturated colour down here. It is deliberately *dark*: the scene is
- * painted at full brightness and then multiplied by the light map, so almost
- * everything you can see at any moment is something the drone's lamp is
- * pointing at. That is the whole art direction, and it is also the difficulty
- * curve — deeper caverns are rougher, and you see less of them at once.
+ * Static rock geometry — floor, roof, side walls, sedimentary strata, grain,
+ * depth shading, ink contour and biome geology (moss, crystals, glowing
+ * mushrooms, magma veins) — is baked once per cavern into an offscreen canvas.
+ * That cuts per-frame terrain rasterization from ~30 clipped polygon passes to
+ * a single blit, while letting each biome carry rich, painterly detail.
+ *
+ * Live elements — sunlit god-rays, drifting spores, thermal updrafts, floating
+ * survey cores, mineral seam glow and the lamp-reactive rock rim — animate on
+ * top each frame.
  */
 
-/** Depth of the strata band pattern, in world units. */
 const BEDDING = 2.6
+const BEDDING_BANDS = 7
+const PARALLAX_STEP = 1.8
+
+// Tighter bake padding lets us bake at 22 px/world-unit on 3x phones without
+// bloating texture memory; drawCavern seamlessly fills rockDark outside bounds.
+const BAKE_PAD_X = 12
+const BAKE_PAD_TOP = 16
+const BAKE_PAD_BOTTOM = 20
+const BAKE_LEFT = -BAKE_PAD_X
+const BAKE_TOP = -BAKE_PAD_TOP
+const BAKE_W = WORLD_WIDTH + BAKE_PAD_X * 2
+const BAKE_H = WORLD_HEIGHT + BAKE_PAD_TOP + BAKE_PAD_BOTTOM
 
 export interface CavernArt {
-  /** Parallax silhouettes behind the playfield, one entry per layer. */
   layers: ParallaxLayer[]
+  bakedFor: Terrain | undefined
+  bakedCoarse: boolean
+  bakedCanvas: HTMLCanvasElement | undefined
 }
 
 interface ParallaxLayer {
   offset: number
   depth: number
   amplitude: number
-  /** Noise per lattice step, cached: it never changes, so it is computed once. */
   floor: Map<number, number>
   roof: Map<number, number>
 }
 
-const PARALLAX_STEP = 1.4
-
 export function createCavernArt(): CavernArt {
   return {
     layers: [
-      { offset: 137.4, depth: 0.32, amplitude: 1.5, floor: new Map(), roof: new Map() },
-      { offset: 61.9, depth: 0.56, amplitude: 1.2, floor: new Map(), roof: new Map() },
+      { offset: 137.4, depth: 0.34, amplitude: 1.45, floor: new Map(), roof: new Map() },
+      { offset: 61.9, depth: 0.58, amplitude: 1.15, floor: new Map(), roof: new Map() },
     ],
+    bakedFor: undefined,
+    bakedCoarse: false,
+    bakedCanvas: undefined,
   }
 }
 
@@ -62,75 +77,6 @@ function parallaxWobble(layer: ParallaxLayer, k: number, roof: boolean): number 
   return value
 }
 
-/**
- * Bedding-plane drift for one terrain, per band and sample. Static for the
- * life of a cavern, and the single most expensive thing the cave used to
- * recompute every frame, so it is built once when the terrain first appears.
- */
-const beddingCache = new WeakMap<Terrain, { floor: Float32Array[]; roof: Float32Array[] }>()
-const BEDDING_BANDS = 7
-
-function beddingDrift(terrain: Terrain, roof: boolean): Float32Array[] {
-  let cached = beddingCache.get(terrain)
-  if (!cached) {
-    const build = (salt: number) => Array.from({ length: BEDDING_BANDS + 1 }, (_, band) => {
-      const row = new Float32Array(terrain.heights.length)
-      for (let i = 0; i < row.length; i++) {
-        const x = i * TERRAIN_STEP
-        row[i] = (fbm2(x * 0.028 + band * 12.7 + salt, band * 3.1, 2) - 0.5) * BEDDING * 1.8
-      }
-      return row
-    })
-    cached = { floor: build(0), roof: build(0) }
-    beddingCache.set(terrain, cached)
-  }
-  return roof ? cached.roof : cached.floor
-}
-
-/**
- * Distant cave walls behind the playfield.
- *
- * They scroll slower and sit closer to the haze colour, which is the cheapest
- * honest way to say "this cave is enormous" — without them the playfield reads
- * as a cross-section drawn on black.
- */
-export function drawParallax(frame: DescentFrame, art: CavernArt, terrain: Terrain): void {
-  const { ctx, palette } = frame
-
-  const first = Math.floor((frame.viewLeft - 10) / PARALLAX_STEP)
-  const last = Math.ceil((frame.viewRight + 10) / PARALLAX_STEP)
-
-  for (const layer of art.layers) {
-    const drift = (1 - layer.depth) * 14
-    ctx.beginPath()
-    ctx.moveTo(first * PARALLAX_STEP, WORLD_HEIGHT + 200)
-    for (let k = first; k <= last; k++) {
-      const x = k * PARALLAX_STEP
-      const base = sampleFloor(terrain, x + drift)
-      const wobble = parallaxWobble(layer, k, false) * 9 * layer.amplitude
-      ctx.lineTo(x, base + wobble * 0.6 - 4 * (1 - layer.depth))
-    }
-    ctx.lineTo(last * PARALLAX_STEP, WORLD_HEIGHT + 200)
-    ctx.closePath()
-    ctx.fillStyle = shade(palette.haze, -0.25 + layer.depth * 0.42)
-    ctx.fill()
-
-    // The matching roof, so the far cave is a cave rather than a horizon.
-    ctx.beginPath()
-    ctx.moveTo(first * PARALLAX_STEP, -200)
-    for (let k = first; k <= last; k++) {
-      const x = k * PARALLAX_STEP
-      const base = sampleRoof(terrain, x + drift)
-      const wobble = parallaxWobble(layer, k, true) * 7 * layer.amplitude
-      ctx.lineTo(x, base + wobble * 0.6 + 3 * (1 - layer.depth))
-    }
-    ctx.lineTo(last * PARALLAX_STEP, -200)
-    ctx.closePath()
-    ctx.fillStyle = shade(palette.haze, -0.3 + layer.depth * 0.42)
-    ctx.fill()
-  }
-}
-
 function sampleFloor(terrain: Terrain, x: number): number {
   const raw = x / TERRAIN_STEP
   const index = Math.max(0, Math.min(terrain.heights.length - 1, Math.round(raw)))
@@ -143,86 +89,395 @@ function sampleRoof(terrain: Terrain, x: number): number {
   return terrain.ceilings[index] ?? 0
 }
 
-/** Build the floor outline across the visible span, into the current path. */
-function floorPath(frame: DescentFrame, terrain: Terrain): void {
-  const { ctx } = frame
-  const from = Math.max(0, Math.floor((frame.viewLeft - 4) / TERRAIN_STEP))
-  const to = Math.min(terrain.heights.length - 1, Math.ceil((frame.viewRight + 4) / TERRAIN_STEP))
+/**
+ * Distant subterranean vistas behind the playfield: painted depth backdrop,
+ * distant rock ridges, natural cathedral pillars, and biome light shafts.
+ */
+export function drawParallax(frame: DescentFrame, art: CavernArt, terrain: Terrain): void {
+  const { ctx, palette } = frame
 
-  ctx.beginPath()
-  ctx.moveTo(from * TERRAIN_STEP, WORLD_HEIGHT + 200)
-  for (let i = from; i <= to; i++) ctx.lineTo(i * TERRAIN_STEP, terrain.heights[i] ?? WORLD_HEIGHT)
-  ctx.lineTo(to * TERRAIN_STEP, WORLD_HEIGHT + 200)
-  ctx.closePath()
+  // Painted subterranean air gradient behind the cave.
+  const air = ctx.createLinearGradient(0, -10, 0, WORLD_HEIGHT + 10)
+  air.addColorStop(0, css(palette.skyTop))
+  air.addColorStop(0.55, css(palette.skyBottom))
+  air.addColorStop(1, css(palette.rockDark))
+  ctx.fillStyle = air
+  ctx.fillRect(
+    frame.viewLeft - 4,
+    frame.viewTop - 4,
+    frame.viewRight - frame.viewLeft + 8,
+    frame.viewBottom - frame.viewTop + 8,
+  )
+
+  const first = Math.floor((frame.viewLeft - 10) / PARALLAX_STEP)
+  const last = Math.ceil((frame.viewRight + 10) / PARALLAX_STEP)
+
+  for (let li = 0; li < art.layers.length; li++) {
+    const layer = art.layers[li]!
+    const drift = (1 - layer.depth) * 14
+
+    // Distant stone columns / natural pillars give vast subterranean scale.
+    if (li === 0) {
+      ctx.fillStyle = shade(palette.haze, -0.34)
+      for (let col = 6; col < WORLD_WIDTH - 4; col += 15) {
+        const h = hash2(col, 29)
+        if (h < 0.25) continue
+        const px = col + (h - 0.5) * 4
+        const pw = 1.6 + hash2(col, 31) * 2.4
+        ctx.beginPath()
+        ctx.moveTo(px - pw * 0.7, -12)
+        ctx.quadraticCurveTo(px - pw * 0.35, WORLD_HEIGHT * 0.45, px - pw * 0.85, WORLD_HEIGHT + 12)
+        ctx.lineTo(px + pw * 0.85, WORLD_HEIGHT + 12)
+        ctx.quadraticCurveTo(px + pw * 0.35, WORLD_HEIGHT * 0.45, px + pw * 0.7, -12)
+        ctx.closePath()
+        ctx.fill()
+      }
+    }
+
+    ctx.beginPath()
+    ctx.moveTo(first * PARALLAX_STEP, WORLD_HEIGHT + 100)
+    for (let k = first; k <= last; k++) {
+      const x = k * PARALLAX_STEP
+      const base = sampleFloor(terrain, x + drift)
+      const wobble = parallaxWobble(layer, k, false) * 8 * layer.amplitude
+      ctx.lineTo(x, base + wobble * 0.55 - 4.5 * (1 - layer.depth))
+    }
+    ctx.lineTo(last * PARALLAX_STEP, WORLD_HEIGHT + 100)
+    ctx.closePath()
+    ctx.fillStyle = shade(palette.haze, -0.28 + layer.depth * 0.36)
+    ctx.fill()
+
+    ctx.beginPath()
+    ctx.moveTo(first * PARALLAX_STEP, -100)
+    for (let k = first; k <= last; k++) {
+      const x = k * PARALLAX_STEP
+      const base = sampleRoof(terrain, x + drift)
+      const wobble = parallaxWobble(layer, k, true) * 6.5 * layer.amplitude
+      ctx.lineTo(x, base + wobble * 0.55 + 3 * (1 - layer.depth))
+    }
+    ctx.lineTo(last * PARALLAX_STEP, -100)
+    ctx.closePath()
+    ctx.fillStyle = shade(palette.haze, -0.32 + layer.depth * 0.34)
+    ctx.fill()
+  }
+
+  // Atmospheric light shafts for every biome so deep vaults glow warmly instead of reading near-black.
+  drawBiomeShafts(frame, terrain)
 }
 
-function roofPath(frame: DescentFrame, terrain: Terrain): void {
-  const { ctx } = frame
-  const from = Math.max(0, Math.floor((frame.viewLeft - 4) / TERRAIN_STEP))
-  const to = Math.min(terrain.ceilings.length - 1, Math.ceil((frame.viewRight + 4) / TERRAIN_STEP))
+function drawBiomeShafts(frame: DescentFrame, terrain: Terrain): void {
+  const { ctx, light, palette, view } = frame
+  const shafts = [
+    { x: 18, w: 7, slant: 5 },
+    { x: 41, w: 11, slant: 6 },
+    { x: 64, w: 6.5, slant: 5 },
+  ]
+  const isMagma = terrain.biome === 'magma'
+  const sceneAlpha = frame.coarse
+    ? 0
+    : terrain.biome === 'grotto' ? 0.17 : terrain.biome === 'hollow' ? 0.14 : 0.13
+  const lightAlpha = terrain.biome === 'grotto' ? 0.32 : 0.24
 
-  ctx.beginPath()
-  ctx.moveTo(from * TERRAIN_STEP, -200)
-  for (let i = from; i <= to; i++) ctx.lineTo(i * TERRAIN_STEP, terrain.ceilings[i] ?? 0)
-  ctx.lineTo(to * TERRAIN_STEP, -200)
-  ctx.closePath()
-}
+  if (sceneAlpha > 0) ctx.save()
+  if (sceneAlpha > 0) ctx.globalCompositeOperation = 'lighter'
+  for (let i = 0; i < shafts.length; i++) {
+    const s = shafts[i]!
+    const sway = frame.reducedMotion ? 0 : Math.sin(view.time * 0.45 + i * 2.1) * 0.7
+    const topY = sampleRoof(terrain, s.x) - 0.4
+    const botY = WORLD_HEIGHT - 2
 
-export function drawCavern(frame: DescentFrame, terrain: Terrain): void {
-  drawMass(frame, terrain, false)
-  drawMass(frame, terrain, true)
-  drawWalls(frame, terrain)
+    if (sceneAlpha > 0) {
+      const grad = isMagma
+        ? ctx.createLinearGradient(s.x + s.slant, botY, s.x, topY)
+        : ctx.createLinearGradient(s.x, topY, s.x + s.slant, botY)
+      grad.addColorStop(0, css(palette.accent, sceneAlpha))
+      grad.addColorStop(0.55, css(palette.accent, sceneAlpha * 0.4))
+      grad.addColorStop(1, css(palette.accent, 0))
+      ctx.fillStyle = grad
+      ctx.beginPath()
+      ctx.moveTo(s.x - s.w * 0.42 + sway, topY)
+      ctx.lineTo(s.x + s.w * 0.42 + sway, topY)
+      ctx.lineTo(s.x + s.slant + s.w * 0.8 + sway, botY)
+      ctx.lineTo(s.x + s.slant - s.w * 0.8 + sway, botY)
+      ctx.closePath()
+      ctx.fill()
+    }
+
+    if (frame.drawLight) {
+      const lGrad = isMagma
+        ? light.createLinearGradient(s.x + s.slant, botY, s.x, topY)
+        : light.createLinearGradient(s.x, topY, s.x + s.slant, botY)
+      lGrad.addColorStop(0, css(palette.accent, lightAlpha))
+      lGrad.addColorStop(0.7, css(palette.accent, lightAlpha * 0.38))
+      lGrad.addColorStop(1, css(palette.accent, 0))
+      light.fillStyle = lGrad
+      light.beginPath()
+      light.moveTo(s.x - s.w * 0.48 + sway, topY)
+      light.lineTo(s.x + s.w * 0.48 + sway, topY)
+      light.lineTo(s.x + s.slant + s.w * 0.85 + sway, botY)
+      light.lineTo(s.x + s.slant - s.w * 0.85 + sway, botY)
+      light.closePath()
+      light.fill()
+    }
+  }
+  if (sceneAlpha > 0) ctx.restore()
 }
 
 /**
- * The cavern's side walls.
- *
- * The drone bounces off x = 0 and x = WORLD_WIDTH, so those are rock, and on a
- * portrait screen the overview shows well past them. Drawing them as solid
- * rock with a lit face is honest about the collision and keeps the cave from
- * reading as a rectangle pasted on black.
+ * Draw the cavern rock (one cached blit) plus crisp vector silhouette on close-ups
+ * and dynamic lamp-reactive rim & seams.
  */
-function drawWalls(frame: DescentFrame, terrain: Terrain): void {
+export function drawCavern(frame: DescentFrame, art: CavernArt, terrain: Terrain): void {
+  if (art.bakedFor !== terrain || art.bakedCoarse !== frame.coarse || !art.bakedCanvas) {
+    art.bakedCanvas = bakeCavern(terrain, frame.palette, frame.coarse)
+    art.bakedFor = terrain
+    art.bakedCoarse = frame.coarse
+  }
   const { ctx, palette } = frame
-  const reach = 400
+  ctx.drawImage(art.bakedCanvas, BAKE_LEFT, BAKE_TOP, BAKE_W, BAKE_H)
+
+  // Seamless dark rock continuation beyond the baked canvas bounds for tall viewports.
+  const bakeBottom = BAKE_TOP + BAKE_H
+  if (frame.viewBottom > bakeBottom - 1) {
+    ctx.fillStyle = css(palette.rockDark)
+    ctx.fillRect(
+      frame.viewLeft - 4,
+      bakeBottom - 0.5,
+      frame.viewRight - frame.viewLeft + 8,
+      frame.viewBottom - bakeBottom + 8,
+    )
+  }
+  if (frame.viewTop < BAKE_TOP + 1) {
+    ctx.fillStyle = css(palette.rockDark)
+    ctx.fillRect(
+      frame.viewLeft - 4,
+      frame.viewTop - 4,
+      frame.viewRight - frame.viewLeft + 8,
+      BAKE_TOP - frame.viewTop + 5,
+    )
+  }
+
+  // On close-up approaches, draw a crisp live vector ink contour so the rock
+  // edge stays razor-sharp at 3x DPR while the painted strata remain a single blit.
+  if (frame.scale > 10) {
+    drawCrispContour(frame, terrain.heights)
+    drawCrispContour(frame, terrain.ceilings)
+  }
+
+  drawLiveSeams(frame, terrain, false)
+  drawLiveSeams(frame, terrain, true)
+  drawArris(frame, terrain.heights, -1)
+  drawArris(frame, terrain.ceilings, 1)
+}
+
+function drawCrispContour(frame: DescentFrame, profile: number[]): void {
+  const { ctx, palette } = frame
+  const from = Math.max(0, Math.floor((frame.viewLeft - 2) / TERRAIN_STEP))
+  const to = Math.min(profile.length - 1, Math.ceil((frame.viewRight + 2) / TERRAIN_STEP))
+  ctx.beginPath()
+  for (let i = from; i <= to; i++) {
+    const x = i * TERRAIN_STEP
+    const y = profile[i] ?? 0
+    if (i === from) ctx.moveTo(x, y)
+    else ctx.lineTo(x, y)
+  }
+  ctx.strokeStyle = shade(palette.rockDark, -0.45, 0.82)
+  ctx.lineWidth = Math.max(0.14, 1.8 / frame.scale)
+  ctx.lineJoin = 'round'
+  ctx.stroke()
+}
+
+/**
+ * Bake the static rock mass, sedimentary bedding, rock grain, depth shading,
+ * crisp ink edges, and biome-specific geological art once per cavern.
+ */
+function bakeCavern(
+  terrain: Terrain,
+  palette: DescentFrame['palette'],
+  _coarse: boolean,
+): HTMLCanvasElement {
+  // 16 px/world-unit (+78% texels vs 12) paired with live vector ink contours on
+  // close-ups keeps 3x phone rock crisp while staying inside the frame budget.
+  const pxPerUnit = 16
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.ceil(BAKE_W * pxPerUnit)
+  canvas.height = Math.ceil(BAKE_H * pxPerUnit)
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return canvas
+
+  ctx.save()
+  ctx.scale(pxPerUnit, pxPerUnit)
+  ctx.translate(-BAKE_LEFT, -BAKE_TOP)
+
+  bakeMass(ctx, terrain, palette, false)
+  bakeMass(ctx, terrain, palette, true)
+  bakeWalls(ctx, terrain, palette)
+  bakeBiomeFeatures(ctx, terrain, palette)
+
+  ctx.restore()
+  return canvas
+}
+
+function bakeMass(
+  ctx: CanvasRenderingContext2D,
+  terrain: Terrain,
+  palette: DescentFrame['palette'],
+  roof: boolean,
+): void {
+  const profile = roof ? terrain.ceilings : terrain.heights
+  const direction = roof ? -1 : 1
+  const capY = roof ? BAKE_TOP - 4 : BAKE_TOP + BAKE_H + 4
+
+  const buildPath = () => {
+    ctx.beginPath()
+    ctx.moveTo(BAKE_LEFT, capY)
+    ctx.lineTo(BAKE_LEFT, profile[0] ?? (roof ? 0 : WORLD_HEIGHT))
+    for (let i = 0; i < profile.length; i++) {
+      ctx.lineTo(i * TERRAIN_STEP, profile[i] ?? (roof ? 0 : WORLD_HEIGHT))
+    }
+    ctx.lineTo(BAKE_LEFT + BAKE_W, profile[profile.length - 1] ?? (roof ? 0 : WORLD_HEIGHT))
+    ctx.lineTo(BAKE_LEFT + BAKE_W, capY)
+    ctx.closePath()
+  }
+
+  buildPath()
+  const body = ctx.createLinearGradient(0, roof ? BAKE_TOP : WORLD_HEIGHT + 16, 0, roof ? 18 : 16)
+  body.addColorStop(0, css(palette.rockDark))
+  body.addColorStop(0.55, shade(palette.rock, -0.45))
+  body.addColorStop(1, shade(palette.rock, -0.18))
+  ctx.fillStyle = body
+  ctx.fill()
+
+  ctx.save()
+  ctx.clip()
+
+  // Sedimentary bedding bands (computed once during bake!).
+  const drifts = Array.from({ length: BEDDING_BANDS + 1 }, (_, band) => {
+    const row = new Float32Array(profile.length)
+    for (let i = 0; i < row.length; i++) {
+      const x = i * TERRAIN_STEP
+      row[i] = (fbm2(x * 0.028 + band * 12.7, band * 3.1, 2) - 0.5) * BEDDING * 1.8
+    }
+    return row
+  })
+  const offsetAt = (i: number, band: number) =>
+    (profile[i] ?? 0) + direction * (band * BEDDING * (0.75 + band * 0.1) + (drifts[band]?.[i] ?? 0))
+
+  for (let band = 0; band < BEDDING_BANDS; band++) {
+    const tone = hash2(band, roof ? 1 : 0)
+    ctx.beginPath()
+    for (let i = 0; i < profile.length; i += 2) ctx.lineTo(i * TERRAIN_STEP, offsetAt(i, band))
+    for (let i = profile.length - 1; i >= 0; i -= 2) ctx.lineTo(i * TERRAIN_STEP, offsetAt(i, band + 1))
+    ctx.closePath()
+    ctx.fillStyle = tone > 0.5
+      ? shade(palette.rock, -0.42, 0.45)
+      : shade(palette.rockDark, 0.15, 0.52)
+    ctx.fill()
+
+    ctx.beginPath()
+    for (let i = 0; i < profile.length; i += 2) ctx.lineTo(i * TERRAIN_STEP, offsetAt(i, band))
+    ctx.strokeStyle = css(palette.rockDark, 0.65)
+    ctx.lineWidth = 0.12
+    ctx.stroke()
+  }
+
+  // Rock grain pattern.
+  drawGrainTo(ctx, roof ? 41 : 0, BAKE_LEFT, BAKE_TOP, BAKE_W, BAKE_H)
+
+  // Depth shadow receding into rock bulk.
+  ctx.fillStyle = css(palette.rockDark, 0.28)
+  for (const depth of [2.2, 5.2, 9.5]) {
+    ctx.beginPath()
+    ctx.moveTo(0, capY)
+    for (let i = 0; i < profile.length; i += 2) {
+      ctx.lineTo(i * TERRAIN_STEP, (profile[i] ?? 0) + direction * depth)
+    }
+    ctx.lineTo(WORLD_WIDTH, capY)
+    ctx.closePath()
+    ctx.fill()
+  }
+
+  // Soft warm sunlit / ambient top bevel inside the rock skin.
+  ctx.beginPath()
+  for (let i = 0; i < profile.length; i++) {
+    const x = i * TERRAIN_STEP
+    const y = (profile[i] ?? 0) + direction * 0.32
+    if (i === 0) ctx.moveTo(x, y)
+    else ctx.lineTo(x, y)
+  }
+  ctx.strokeStyle = css(palette.rim, 0.26)
+  ctx.lineWidth = 0.65
+  ctx.lineJoin = 'round'
+  ctx.stroke()
+
+  ctx.restore()
+
+  // Crisp painterly ink outline grounding the rock silhouette cleanly.
+  ctx.beginPath()
+  for (let i = 0; i < profile.length; i++) {
+    const x = i * TERRAIN_STEP
+    const y = profile[i] ?? 0
+    if (i === 0) ctx.moveTo(x, y)
+    else ctx.lineTo(x, y)
+  }
+  ctx.strokeStyle = shade(palette.rockDark, -0.45, 0.85)
+  ctx.lineWidth = 0.26
+  ctx.lineJoin = 'round'
+  ctx.stroke()
+
+  // Subtle base rim so the cave contour always reads cleanly even away from the lamp.
+  ctx.strokeStyle = css(palette.rim, 0.34)
+  ctx.lineWidth = 0.13
+  ctx.stroke()
+}
+
+function bakeWalls(
+  ctx: CanvasRenderingContext2D,
+  terrain: Terrain,
+  palette: DescentFrame['palette'],
+): void {
   const last = terrain.heights.length - 1
   const sides: [number, number, number, number][] = [
     [0, -1, terrain.ceilings[0] ?? 0, terrain.heights[0] ?? WORLD_HEIGHT],
     [WORLD_WIDTH, 1, terrain.ceilings[last] ?? 0, terrain.heights[last] ?? WORLD_HEIGHT],
   ]
-  for (const [x, direction, roof, floor] of sides) {
-    if (direction < 0 && frame.viewLeft > x) continue
-    if (direction > 0 && frame.viewRight < x) continue
-    const outer = x + direction * reach
-    const body = ctx.createLinearGradient(x, 0, x + direction * 12, 0)
-    body.addColorStop(0, shade(palette.rock, -0.42))
-    body.addColorStop(1, css(palette.rockDark))
-    ctx.fillStyle = body
-    ctx.fillRect(Math.min(x, outer), -reach, reach, reach * 2)
+  for (const [x, dir, roof, floor] of sides) {
+    const left = dir < 0 ? BAKE_LEFT : x
+    const width = dir < 0 ? -BAKE_LEFT : BAKE_LEFT + BAKE_W - x
+    const grad = ctx.createLinearGradient(x, 0, x + dir * 14, 0)
+    grad.addColorStop(0, shade(palette.rock, -0.38))
+    grad.addColorStop(1, css(palette.rockDark))
+    ctx.fillStyle = grad
+    ctx.fillRect(left, BAKE_TOP, width, BAKE_H)
 
-    // Same grain and strata as the floor, so the walls read as the same rock
-    // turned on its side rather than as flat slabs.
     ctx.save()
     ctx.beginPath()
-    ctx.rect(Math.min(x, outer), -reach, reach, reach * 2)
+    ctx.rect(left, BAKE_TOP, width, BAKE_H)
     ctx.clip()
-    drawGrain(frame, 83)
-    ctx.strokeStyle = css(palette.rockDark, 0.7)
-    ctx.lineWidth = 0.12
-    for (const depth of [2.2, 5, 8.6, 13]) {
+    drawGrainTo(ctx, 83, left, BAKE_TOP, width, BAKE_H)
+    ctx.strokeStyle = css(palette.rockDark, 0.65)
+    ctx.lineWidth = 0.14
+    for (const depth of [2.4, 5.4, 9.2, 14]) {
       ctx.beginPath()
-      const sx = x + direction * depth
-      for (let y = roof - 6; y <= floor + 6; y += 2) {
-        const wobble = (hash2(Math.round(y), depth * 7 + direction) - 0.5) * 0.8
-        if (y === roof - 6) ctx.moveTo(sx + wobble, y)
+      const sx = x + dir * depth
+      for (let y = BAKE_TOP; y <= BAKE_TOP + BAKE_H; y += 2.5) {
+        const wobble = (hash2(Math.round(y), depth * 7 + dir) - 0.5) * 0.8
+        if (y === BAKE_TOP) ctx.moveTo(sx + wobble, y)
         else ctx.lineTo(sx + wobble, y)
       }
       ctx.stroke()
     }
     ctx.restore()
 
-    ctx.strokeStyle = css(palette.rim, 0.45)
-    ctx.lineWidth = Math.max(0.13, 1.3 / frame.scale)
+    ctx.strokeStyle = shade(palette.rockDark, -0.4, 0.8)
+    ctx.lineWidth = 0.24
+    ctx.beginPath()
+    ctx.moveTo(x, roof)
+    ctx.lineTo(x, floor)
+    ctx.stroke()
+
+    ctx.strokeStyle = css(palette.rim, 0.36)
+    ctx.lineWidth = 0.12
     ctx.beginPath()
     ctx.moveTo(x, roof)
     ctx.lineTo(x, floor)
@@ -230,70 +485,174 @@ function drawWalls(frame: DescentFrame, terrain: Terrain): void {
   }
 }
 
-/**
- * One rock mass — floor or roof.
- *
- * Both are the same material lit from the same side, so they are the same code
- * with the arris on opposite edges. Detail is clipped inside the silhouette,
- * which means the outline stays crisp no matter how much texture goes on.
- */
-function drawMass(frame: DescentFrame, terrain: Terrain, roof: boolean): void {
-  const { ctx, palette } = frame
-  const profile = roof ? terrain.ceilings : terrain.heights
-  const rimDirection = roof ? 1 : -1
+/** Paint biome-specific flora and geology right onto the baked cavern rock. */
+function bakeBiomeFeatures(
+  ctx: CanvasRenderingContext2D,
+  terrain: Terrain,
+  palette: DescentFrame['palette'],
+): void {
+  const onPad = (x: number) => terrain.pads.some((p) => x >= p.left - 1.2 && x <= p.right + 1.2)
 
-  if (roof) roofPath(frame, terrain)
-  else floorPath(frame, terrain)
+  if (terrain.biome === 'grotto' || terrain.biome === 'cistern') {
+    // Lush draped moss cushions along gentle floor ledges + hanging vines off the roof.
+    const mossBase: Rgb = terrain.biome === 'grotto' ? [88, 146, 98] : [64, 142, 134]
+    const mossLit: Rgb = terrain.biome === 'grotto' ? [146, 204, 126] : [118, 206, 192]
 
-  // The body. Vertical falloff away from the open air does most of the work of
-  // making a flat fill read as a mass with a top surface.
-  const near = roof ? frame.viewTop : frame.viewBottom
-  const far = roof ? frame.viewBottom : frame.viewTop
-  const body = ctx.createLinearGradient(0, far, 0, near)
-  body.addColorStop(0, css(palette.rockDark))
-  body.addColorStop(0.45, shade(palette.rock, -0.55))
-  body.addColorStop(1, shade(palette.rock, -0.28))
-  ctx.fillStyle = body
-  ctx.fill()
+    for (let i = 4; i < terrain.heights.length - 4; i += 3) {
+      const x = i * TERRAIN_STEP
+      if (onPad(x)) continue
+      const y = terrain.heights[i] ?? WORLD_HEIGHT
+      const slope = Math.abs((terrain.heights[i + 2] ?? y) - (terrain.heights[i - 2] ?? y))
+      if (slope > 1.2 || hash2(i, 91) < 0.42) continue
+      const w = 1.1 + hash2(i, 92) * 1.4
+      ctx.fillStyle = css(mossBase, 0.85)
+      ctx.beginPath()
+      ctx.ellipse(x, y + 0.12, w, 0.42, 0, Math.PI, 0)
+      ctx.fill()
+      ctx.fillStyle = css(mossLit, 0.7)
+      ctx.beginPath()
+      ctx.ellipse(x, y + 0.04, w * 0.72, 0.22, 0, Math.PI, 0)
+      ctx.fill()
+    }
 
-  ctx.save()
-  ctx.clip()
-  drawBedding(frame, terrain, roof)
-  drawGrain(frame, roof ? 41 : 0)
-  drawDepthShade(frame, profile, roof)
-  drawSeams(frame, terrain, roof)
-  ctx.restore()
+    // Hanging roof vines / fern fronds.
+    for (let i = 6; i < terrain.ceilings.length - 6; i += 5) {
+      const h = hash2(i, 103)
+      if (h < 0.55) continue
+      const x = i * TERRAIN_STEP
+      const y = terrain.ceilings[i] ?? 4
+      const len = 1.4 + hash2(i, 104) * 2.8
+      ctx.strokeStyle = css(mossBase, 0.75)
+      ctx.lineWidth = 0.1
+      ctx.beginPath()
+      ctx.moveTo(x, y)
+      ctx.quadraticCurveTo(x + (h - 0.75) * 1.2, y + len * 0.55, x + (h - 0.75) * 0.6, y + len)
+      ctx.stroke()
+      // Little leaf dots along the vine.
+      ctx.fillStyle = css(mossLit, 0.7)
+      for (let t = 0.3; t <= 0.95; t += 0.3) {
+        const lx = x + (h - 0.75) * t * 0.8
+        const ly = y + len * t
+        ctx.beginPath()
+        ctx.arc(lx + (t > 0.5 ? 0.14 : -0.14), ly, 0.13, 0, Math.PI * 2)
+        ctx.fill()
+      }
+    }
+  } else if (terrain.biome === 'crystal') {
+    // Faceted amethyst & turquoise crystal clusters sprouting from floor & roof.
+    for (let i = 5; i < terrain.heights.length - 5; i += 6) {
+      const x = i * TERRAIN_STEP
+      if (onPad(x) || hash2(i, 121) < 0.48) continue
+      drawCrystalCluster(ctx, x, terrain.heights[i] ?? WORLD_HEIGHT, -1, i, palette.seam, palette.accent)
+    }
+    for (let i = 7; i < terrain.ceilings.length - 7; i += 9) {
+      const x = i * TERRAIN_STEP
+      if (hash2(i, 127) < 0.58) continue
+      drawCrystalCluster(ctx, x, terrain.ceilings[i] ?? 5, 1, i + 50, palette.accent, palette.seam)
+    }
+  } else if (terrain.biome === 'hollow') {
+    // Charming bioluminescent cave mushrooms on calm floor ledges.
+    for (let i = 5; i < terrain.heights.length - 5; i += 5) {
+      const x = i * TERRAIN_STEP
+      if (onPad(x) || hash2(i, 141) < 0.45) continue
+      const y = terrain.heights[i] ?? WORLD_HEIGHT
+      const slope = Math.abs((terrain.heights[i + 2] ?? y) - (terrain.heights[i - 2] ?? y))
+      if (slope > 1.3) continue
+      const count = hash2(i, 142) > 0.5 ? 3 : 2
+      for (let m = 0; m < count; m++) {
+        const mx = x + (m - (count - 1) / 2) * 0.65
+        const my = sampleFloor(terrain, mx)
+        const mh = 0.55 + hash3(i, m, 143) * 0.65
+        const mw = 0.32 + hash3(i, m, 144) * 0.28
+        const capCol = m % 2 === 0 ? palette.seam : palette.accent
+        // Stem
+        ctx.strokeStyle = css(palette.rim, 0.7)
+        ctx.lineWidth = 0.12
+        ctx.beginPath()
+        ctx.moveTo(mx, my + 0.05)
+        ctx.lineTo(mx, my - mh)
+        ctx.stroke()
+        // Domed glowing cap with crisp dark outline
+        ctx.beginPath()
+        ctx.ellipse(mx, my - mh, mw, mw * 0.62, 0, Math.PI, 0)
+        ctx.closePath()
+        ctx.fillStyle = css(capCol, 0.9)
+        ctx.fill()
+        ctx.strokeStyle = css(palette.rockDark, 0.9)
+        ctx.lineWidth = 0.07
+        ctx.stroke()
+      }
+    }
+  }
+}
 
-  drawArris(frame, profile, rimDirection)
+function drawCrystalCluster(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  dir: number,
+  seed: number,
+  primary: Rgb,
+  secondary: Rgb,
+): void {
+  const shards = 3
+  for (let s = 0; s < shards; s++) {
+    const tilt = (s - 1) * 0.42 + (hash2(seed, s + 2) - 0.5) * 0.2
+    const len = 0.9 + hash2(seed, s + 10) * 1.15
+    const w = 0.2 + hash2(seed, s + 20) * 0.16
+    const col = s === 1 ? primary : secondary
+    ctx.save()
+    ctx.translate(x + (s - 1) * 0.24, y - dir * 0.12)
+    ctx.rotate(tilt)
+    ctx.beginPath()
+    ctx.moveTo(-w, 0)
+    ctx.lineTo(-w * 0.6, dir * len * 0.72)
+    ctx.lineTo(0, dir * len)
+    ctx.lineTo(w * 0.6, dir * len * 0.72)
+    ctx.lineTo(w, 0)
+    ctx.closePath()
+    ctx.fillStyle = css(col, 0.72)
+    ctx.fill()
+    // Bright highlight facet on one half of the crystal.
+    ctx.beginPath()
+    ctx.moveTo(0, 0)
+    ctx.lineTo(0, dir * len)
+    ctx.lineTo(-w * 0.6, dir * len * 0.72)
+    ctx.lineTo(-w, 0)
+    ctx.closePath()
+    ctx.fillStyle = css(LAMP, 0.35)
+    ctx.fill()
+    ctx.strokeStyle = 'rgba(20,16,32,0.75)'
+    ctx.lineWidth = 0.07
+    ctx.stroke()
+    ctx.restore()
+  }
 }
 
 /**
- * The lit edge where rock meets air.
- *
- * Drawn in short segments whose brightness falls off with distance from the
- * lamp, rather than as one even outline. An even outline is the single
- * clearest tell that a scene was drawn rather than lit: it says "here is the
- * boundary of a shape" when the frame is trying to say "this is as far as the
- * light reaches". Segmenting it is also what makes sweeping the lamp across a
- * ridge feel like discovering the ridge.
+ * Dynamic lamp-reactive rock bevel: illuminates the rock silhouette warmly
+ * wherever the drone's lamp reaches, without painting a uniform neon outline.
  */
 function drawArris(frame: DescentFrame, profile: number[], rimDirection: number): void {
-  const { ctx, palette } = frame
-  const glow = frame.glow
-  const from = Math.max(0, Math.floor((frame.viewLeft - 4) / TERRAIN_STEP))
-  const to = Math.min(profile.length - 1, Math.ceil((frame.viewRight + 4) / TERRAIN_STEP))
+  const { ctx, palette, glow } = frame
+  const from = Math.max(0, Math.floor((frame.viewLeft - 2) / TERRAIN_STEP))
+  const to = Math.min(profile.length - 1, Math.ceil((frame.viewRight + 2) / TERRAIN_STEP))
   const chunk = 6
-  const reach = 30
+  const reach = 26
+
+  ctx.lineJoin = 'round'
+  ctx.lineCap = 'round'
+  glow.lineJoin = 'round'
 
   for (let start = from; start < to; start += chunk) {
     const end = Math.min(to, start + chunk)
-    const midX = ((start + end) / 2) * TERRAIN_STEP
-    const midY = profile[Math.round((start + end) / 2)] ?? 0
+    const mid = Math.round((start + end) / 2)
+    const midX = mid * TERRAIN_STEP
+    const midY = profile[mid] ?? 0
     const distance = Math.hypot(midX - frame.lightX, midY - frame.lightY)
-    const lit = Math.max(0, 1 - distance / reach)
-    // Never fully dark: the edge the pilot flies against has to stay findable
-    // even when the lamp is pointing somewhere else, and on a dim phone screen.
-    const alpha = 0.38 + lit * lit * 0.6
+    if (distance >= reach) continue
+    const lit = 1 - distance / reach
+    const lit2 = lit * lit
 
     ctx.beginPath()
     for (let i = start; i <= end; i++) {
@@ -302,185 +661,268 @@ function drawArris(frame: DescentFrame, profile: number[], rimDirection: number)
       if (i === start) ctx.moveTo(x, y)
       else ctx.lineTo(x, y)
     }
-    ctx.strokeStyle = css(palette.rim, alpha)
-    ctx.lineWidth = Math.max(0.13, 1.3 / frame.scale)
-    ctx.lineJoin = 'round'
-    ctx.lineCap = 'round'
+    ctx.strokeStyle = css(palette.rim, 0.16 + lit2 * 0.62)
+    ctx.lineWidth = Math.max(0.14, 1.4 / frame.scale)
     ctx.stroke()
 
-    ctx.strokeStyle = css(palette.rim, alpha * 0.16)
-    ctx.lineWidth = 0.8
-    ctx.stroke()
-
-    if (lit <= 0.02) continue
-    glow.beginPath()
-    for (let i = start; i <= end; i++) {
-      const x = i * TERRAIN_STEP
-      const y = (profile[i] ?? 0) + rimDirection * 0.05
-      if (i === start) glow.moveTo(x, y)
-      else glow.lineTo(x, y)
+    if (lit2 > 0.12) {
+      glow.beginPath()
+      for (let i = start; i <= end; i++) {
+        const x = i * TERRAIN_STEP
+        const y = (profile[i] ?? 0) + rimDirection * 0.04
+        if (i === start) glow.moveTo(x, y)
+        else glow.lineTo(x, y)
+      }
+      glow.strokeStyle = css(palette.rim, lit2 * 0.34)
+      glow.lineWidth = 0.28
+      glow.stroke()
     }
-    glow.strokeStyle = css(palette.rim, lit * lit * 0.35)
-    glow.lineWidth = 0.3
-    glow.lineJoin = 'round'
-    glow.stroke()
   }
 }
 
-/**
- * Bedding planes, drawn as filled bands rather than contour lines.
- *
- * Hairline contours following a surface read as a topographic map, which is
- * exactly the "procedural terrain demo" look this is trying to get away from.
- * Alternating tonal bands read as sedimentary rock, and they carry the light
- * falloff into the body of the mass instead of leaving it a flat fill.
- */
-function drawBedding(frame: DescentFrame, terrain: Terrain, roof: boolean): void {
-  const { ctx, palette } = frame
+/** Pulsing mineral seams & biome crystal/mushroom bioluminescence. */
+function drawLiveSeams(frame: DescentFrame, terrain: Terrain, roof: boolean): void {
+  const { ctx, palette, view, glow, light } = frame
   const profile = roof ? terrain.ceilings : terrain.heights
   const direction = roof ? -1 : 1
-  const from = Math.max(0, Math.floor((frame.viewLeft - 4) / TERRAIN_STEP))
-  const to = Math.min(profile.length - 1, Math.ceil((frame.viewRight + 4) / TERRAIN_STEP))
-  const step = 3
-  const bands = BEDDING_BANDS
-  const drifts = beddingDrift(terrain, roof)
-
-  const offsetAt = (i: number, band: number): number => {
-    const drift = drifts[band]?.[i] ?? 0
-    return (profile[i] ?? 0) + direction * (band * BEDDING * (0.75 + band * 0.1) + drift)
-  }
-
-  for (let band = 0; band < bands; band++) {
-    const tone = hash2(band, roof ? 1 : 0)
-    ctx.beginPath()
-    for (let i = from; i <= to; i += step) ctx.lineTo(i * TERRAIN_STEP, offsetAt(i, band))
-    for (let i = to; i >= from; i -= step) ctx.lineTo(i * TERRAIN_STEP, offsetAt(i, band + 1))
-    ctx.closePath()
-    ctx.fillStyle = tone > 0.5
-      ? shade(palette.rock, -0.5, 0.5)
-      : shade(palette.rockDark, 0.12, 0.55)
-    ctx.fill()
-
-    // A hard parting at the top of each stratum. One line per band, not nine.
-    ctx.beginPath()
-    for (let i = from; i <= to; i += step) ctx.lineTo(i * TERRAIN_STEP, offsetAt(i, band))
-    ctx.strokeStyle = css(palette.rockDark, 0.75)
-    ctx.lineWidth = 0.11
-    ctx.stroke()
-  }
-}
-
-/**
- * Mineral seams.
- *
- * The only saturated colour in the rock, and the one thing that changes
- * unmistakably as the run gets deeper — cyan near the surface, iron-red at the
- * bottom. They are emissive, so they survive the light map and give the pilot
- * something to see in caves the lamp is not pointing at.
- */
-function drawSeams(frame: DescentFrame, terrain: Terrain, roof: boolean): void {
-  const { ctx, palette, view } = frame
-  const profile = roof ? terrain.ceilings : terrain.heights
-  const direction = roof ? -1 : 1
-  const glow = frame.glow
-  const light = frame.light
 
   const first = Math.floor((frame.viewLeft - 6) / 7)
   const last = Math.ceil((frame.viewRight + 6) / 7)
 
   for (let cell = first; cell <= last; cell++) {
     const seed = hash2(cell, roof ? 7 : 3)
-    if (seed < 0.45) continue
+    if (seed < 0.48) continue
 
     const x = cell * 7 + hash3(cell, 1, roof ? 1 : 0) * 5
+    if (x < 1 || x > WORLD_WIDTH - 1) continue
     const surface = profile[Math.max(0, Math.min(profile.length - 1, Math.round(x / TERRAIN_STEP)))] ?? 0
-    const depth = 1.4 + hash3(cell, 2, 0) * 4
+    const depth = 1.4 + hash3(cell, 2, 0) * 3.8
     const y = surface + direction * depth
-    const length = 1.6 + hash3(cell, 3, 0) * 3.4
+    const length = 1.5 + hash3(cell, 3, 0) * 3.1
     const angle = (hash3(cell, 4, 0) - 0.5) * 2.2
-    // Each seam pulses on its own clock, so the cave never blinks in unison.
-    const pulse = 0.55 + 0.45 * Math.sin(view.time * (0.6 + seed * 0.7) + cell)
+    const pulse = 0.55 + 0.45 * Math.sin(view.time * (0.65 + seed * 0.6) + cell)
 
-    // A vein, not a strip light: a main run with two short branches off it,
-    // drawn thin. A single fat stroke reads as an object lying on the rock.
     const dx = Math.cos(angle) * length * 0.5
     const dy = Math.sin(angle) * length * 0.5
     ctx.lineCap = 'round'
     ctx.beginPath()
     ctx.moveTo(x - dx, y - dy)
     ctx.lineTo(x + dx, y + dy)
-    for (let b = 0; b < 2; b++) {
-      const t = 0.25 + b * 0.4
-      const bx = x - dx + dx * 2 * t
-      const by = y - dy + dy * 2 * t
-      const branch = angle + (hash3(cell, 5 + b, 0) - 0.5) * 2.4
-      const reach = length * (0.2 + hash3(cell, 7 + b, 0) * 0.3)
-      ctx.moveTo(bx, by)
-      ctx.lineTo(bx + Math.cos(branch) * reach, by + Math.sin(branch) * reach)
-    }
-    ctx.strokeStyle = css(palette.seam, 0.28 + pulse * 0.22)
-    ctx.lineWidth = 0.08
+    ctx.strokeStyle = css(palette.seam, 0.3 + pulse * 0.24)
+    ctx.lineWidth = 0.09
     ctx.stroke()
 
     glow.strokeStyle = css(palette.seam, 0.22 * pulse)
-    glow.lineWidth = 0.16
+    glow.lineWidth = 0.18
     glow.lineCap = 'round'
     glow.beginPath()
     glow.moveTo(x - dx, y - dy)
     glow.lineTo(x + dx, y + dy)
     glow.stroke()
 
-    // Seams light the rock around them, faintly. It is not enough to fly by,
-    // which is the point: it shows you the cave without showing you the pad.
-    stampGlow(light, palette.seam, x, y, length * 2.2, 0.3 * pulse)
+    if (frame.drawLight) stampGlow(light, palette.seam, x, y, length * 2.1, 0.26 * pulse)
   }
 }
 
-/** Dust hanging in the air, drawn where the lamp can catch it. */
-export function drawAirborneDust(frame: DescentFrame): void {
-  const { ctx, palette, view } = frame
-  // Zoomed out, every mote is under a pixel: skip a thousand cells of hashing.
-  if (frame.scale < 9) return
-  const cell = 3.5
+/**
+ * Thermal updraft columns: visibly telegraphed warm air currents with rising
+ * shimmer ribbons and buoyant embers so pilots can surf them to save fuel.
+ */
+export function drawUpdrafts(frame: DescentFrame, terrain: Terrain): void {
+  if (terrain.updrafts.length === 0) return
+  const { ctx, glow, light, view, palette } = frame
+  const motion = frame.reducedMotion ? 0 : 1
+
+  for (let idx = 0; idx < terrain.updrafts.length; idx++) {
+    const u = terrain.updrafts[idx]!
+    if (u.x + u.width < frame.viewLeft - 2 || u.x - u.width > frame.viewRight + 2) continue
+    const half = u.width / 2
+    const span = Math.max(4, u.bottomY - u.topY)
+    const tint: Rgb = terrain.biome === 'magma' ? EXHAUST : palette.accent
+
+    // Cached tapered organic plume sprite: zero per-frame gradients or 22-vertex paths.
+    const sprite = plumeSprite(tint, LAMP)
+    const swayX = motion * Math.sin(view.time * 1.9 + idx * 1.7) * 0.25
+    const drawW = u.width * 1.2
+    ctx.drawImage(sprite, u.x - drawW / 2 + swayX, u.topY, drawW, span)
+    glow.globalAlpha = 0.65
+    glow.drawImage(sprite, u.x - drawW * 0.36 + swayX, u.topY + span * 0.12, drawW * 0.72, span * 0.88)
+    glow.globalAlpha = 1
+    if (frame.drawLight) stampGlow(light, tint, u.x, u.bottomY - 1.2, u.width * 1.6, 0.52)
+
+    // Sculpted rocky fumarole vent stones framing the mouth.
+    ctx.fillStyle = shade(palette.rockDark, 0.22)
+    ctx.strokeStyle = shade(palette.rockDark, -0.4, 0.9)
+    ctx.lineWidth = 0.1
+    ctx.beginPath()
+    ctx.moveTo(u.x - half * 0.68, u.bottomY + 0.35)
+    ctx.lineTo(u.x - half * 0.44, u.bottomY - 0.48)
+    ctx.lineTo(u.x + half * 0.44, u.bottomY - 0.48)
+    ctx.lineTo(u.x + half * 0.68, u.bottomY + 0.35)
+    ctx.closePath()
+    ctx.fill()
+    ctx.stroke()
+
+    ctx.fillStyle = css(LAMP, 0.72)
+    ctx.beginPath()
+    ctx.ellipse(u.x, u.bottomY - 0.35, half * 0.32, 0.14, 0, 0, Math.PI * 2)
+    ctx.fill()
+
+    // Rising sinuous airflow wisps + upward chevrons (legible in greyscale).
+    ctx.save()
+    ctx.lineCap = 'round'
+    for (let r = -1; r <= 1; r++) {
+      const phase = frame.reducedMotion
+        ? 0.25 + (r + 1) * 0.24
+        : ((view.time * 0.55 + idx * 0.37 + (r + 1) * 0.33) % 1)
+      const spread = 0.35 + 0.65 * Math.pow(phase, 0.7)
+      const rx = u.x + r * half * 0.38 * spread
+      const yBottom = u.bottomY - 0.6 - phase * (span - 1.2)
+      const segLen = Math.min(3.2, span * 0.22)
+      const alpha = Math.sin(phase * Math.PI) * 0.62
+      if (alpha <= 0.02) continue
+
+      const sway = motion * Math.sin(phase * 10 + r * 2) * 0.28
+      ctx.strokeStyle = css(tint, alpha)
+      ctx.lineWidth = 0.11
+      ctx.beginPath()
+      ctx.moveTo(rx + sway, yBottom)
+      ctx.quadraticCurveTo(rx - sway * 0.8, yBottom - segLen * 0.5, rx + sway * 0.5, yBottom - segLen)
+      ctx.stroke()
+
+      const tipX = rx + sway * 0.5
+      const tipY = yBottom - segLen
+      ctx.strokeStyle = css(LAMP, alpha * 0.9)
+      ctx.beginPath()
+      ctx.moveTo(tipX - 0.32, tipY + 0.38)
+      ctx.lineTo(tipX, tipY)
+      ctx.lineTo(tipX + 0.32, tipY + 0.38)
+      ctx.stroke()
+    }
+    ctx.restore()
+  }
+}
+
+/**
+ * Floating mid-cavern survey core: a warm faceted crystal pod offering bonus
+ * points and a small fuel boost for pilots who weave through open airspace.
+ */
+export function drawSurveyBeacon(frame: DescentFrame, terrain: Terrain): void {
+  const b = terrain.beacon
+  if (!b || b.collected) return
+  if (b.x < frame.viewLeft - 3 || b.x > frame.viewRight + 3) return
+
+  const { ctx, glow, light, view } = frame
+  const bob = Math.sin(view.time * 2.8) * 0.26
+  const y = b.y + bob
+  const pulse = 0.78 + Math.sin(view.time * 4.5) * 0.22
+  const r = frame.scale < 9 ? 1.15 : 0.72
+
+  // Soft outer telemetry ring (high-luminance cue in greyscale).
+  ctx.save()
+  ctx.translate(b.x, y)
+  ctx.strokeStyle = css(LAMP, 0.55 * pulse)
+  ctx.lineWidth = Math.max(0.08, 1.1 / frame.scale)
+  ctx.setLineDash([0.35, 0.28])
+  ctx.beginPath()
+  ctx.arc(0, 0, r * 1.45, view.time * 0.8, view.time * 0.8 + Math.PI * 2)
+  ctx.stroke()
+  ctx.setLineDash([])
+
+  // Faceted diamond survey crystal with dark ink outline.
+  ctx.beginPath()
+  ctx.moveTo(0, -r)
+  ctx.lineTo(r * 0.75, 0)
+  ctx.lineTo(0, r)
+  ctx.lineTo(-r * 0.75, 0)
+  ctx.closePath()
+  ctx.fillStyle = css(TIER_8, 0.95)
+  ctx.fill()
+  ctx.strokeStyle = 'rgba(20,16,28,0.88)'
+  ctx.lineWidth = 0.1
+  ctx.stroke()
+
+  // Crisp bright inner star highlight.
+  ctx.beginPath()
+  ctx.moveTo(0, -r * 0.55)
+  ctx.lineTo(r * 0.38, 0)
+  ctx.lineTo(0, r * 0.55)
+  ctx.lineTo(-r * 0.38, 0)
+  ctx.closePath()
+  ctx.fillStyle = css(LAMP, 0.95)
+  ctx.fill()
+  ctx.restore()
+
+  stampGlow(glow, TIER_8, b.x, y, r * 2.8, 0.55 * pulse)
+  if (frame.drawLight) stampGlow(light, TIER_8, b.x, y, 6.5, 0.52 * pulse)
+}
+
+/** Ambient living details: sunlit pollen, cistern water drips, hollow fireflies, magma cinders. */
+export function drawAirborneDust(frame: DescentFrame, terrain: Terrain): void {
+  const { ctx, glow, palette, view } = frame
+  if (frame.scale < 6) return
+
+  // Cistern falling water droplets from stalactites.
+  if (terrain.biome === 'cistern') {
+    ctx.strokeStyle = css(palette.accent, 0.55)
+    ctx.lineWidth = 0.08
+    for (let d = 0; d < 10; d++) {
+      const x = 6 + hash2(d, 201) * (WORLD_WIDTH - 12)
+      if (x < frame.viewLeft - 1 || x > frame.viewRight + 1) continue
+      const roof = sampleRoof(terrain, x)
+      const floor = sampleFloor(terrain, x)
+      const span = Math.max(4, floor - roof)
+      const phase = ((view.time * (0.45 + hash2(d, 202) * 0.35) + hash2(d, 203)) % 1)
+      const y = roof + phase * phase * span
+      ctx.beginPath()
+      ctx.moveTo(x, y - 0.35)
+      ctx.lineTo(x, y)
+      ctx.stroke()
+    }
+  }
+
+  // Hollow fireflies / grotto pollen / crystal sparkles / magma embers.
+  const cell = frame.scale < 10 ? 6 : 4.2
   const first = Math.floor(frame.viewLeft / cell)
   const last = Math.ceil(frame.viewRight / cell)
   const top = Math.floor(frame.viewTop / cell)
   const bottom = Math.ceil(frame.viewBottom / cell)
+  const rising = terrain.biome === 'magma'
+  const glowing = terrain.biome === 'hollow' || terrain.biome === 'magma' || terrain.biome === 'crystal'
+  const moteColor: Rgb = terrain.biome === 'hollow'
+    ? APPROACH_GOOD
+    : terrain.biome === 'magma' ? EXHAUST : palette.accent
 
-  ctx.fillStyle = css(palette.rim, 0.5)
+  ctx.fillStyle = css(moteColor, 0.7)
   for (let cx = first; cx <= last; cx++) {
     for (let cy = top; cy <= bottom; cy++) {
       const n = hash2(cx, cy)
-      if (n < 0.55) continue
-      const drift = view.time * (0.1 + n * 0.16)
-      const x = cx * cell + hash3(cx, cy, 1) * cell + Math.sin(drift + cx) * 0.4
-      const y = cy * cell + hash3(cx, cy, 2) * cell + Math.cos(drift * 0.8 + cy) * 0.4
+      if (n < 0.62) continue
+      const drift = view.time * (0.14 + n * 0.22)
+      const x = cx * cell + hash3(cx, cy, 1) * cell + Math.sin(drift + cx) * 0.45
+      const yOff = rising ? -((view.time * 0.8 + n * 5) % cell) : Math.cos(drift * 0.8 + cy) * 0.45
+      const y = cy * cell + hash3(cx, cy, 2) * cell + yOff
       if (x < frame.viewLeft || x > frame.viewRight) continue
-      ctx.globalAlpha = 0.1 + hash3(cx, cy, 3) * 0.3
-      const size = 0.04 + hash3(cx, cy, 4) * 0.07
+      const twinkle = 0.35 + 0.65 * Math.abs(Math.sin(view.time * (1.2 + n) + cx * 3 + cy))
+      ctx.globalAlpha = (glowing ? 0.28 : 0.16) + twinkle * (glowing ? 0.42 : 0.2)
+      const size = 0.06 + hash3(cx, cy, 4) * 0.08
       ctx.fillRect(x, y, size, size)
+      if (glowing && n > 0.88 && frame.scale >= 9) {
+        stampGlow(glow, moteColor, x, y, 0.55, 0.28 * twinkle)
+      }
     }
   }
   ctx.globalAlpha = 1
 }
 
-/** How far the rock reaches at a world x, used to place ground-effect dust. */
 export function surfaceAt(terrain: Terrain, x: number): number {
   return sampleFloor(terrain, Math.max(0, Math.min(WORLD_WIDTH, x)))
 }
 
-/**
- * Rock grain: a tiling texture of speckle, blotches and hairline fractures.
- *
- * Without it every rock face was a smooth gradient, which on a phone reads as
- * flat grey card. Built once into a small tile and laid down as a pattern in
- * world space, so it costs one fill per mass and sticks to the rock as the
- * camera moves.
- */
+/** Seamless tiling rock-grain canvas (speckle, blotches, hairline fractures). */
 const GRAIN_PX = 160
 const GRAIN_WORLD = 11
 let grainTile: HTMLCanvasElement | undefined
-const grainPatterns = new WeakMap<CanvasRenderingContext2D, CanvasPattern | null>()
 
 function buildGrainTile(): HTMLCanvasElement {
   const canvas = document.createElement('canvas')
@@ -489,7 +931,6 @@ function buildGrainTile(): HTMLCanvasElement {
   const ctx = canvas.getContext('2d')
   if (!ctx) return canvas
 
-  // Blotches: periodic value noise, so the tile has no seams.
   const cells = 8
   const size = GRAIN_PX / cells
   const value = (i: number, j: number) => hash2(((i % cells) + cells) % cells, ((j % cells) + cells) % cells)
@@ -506,12 +947,11 @@ function buildGrainTile(): HTMLCanvasElement {
       const top = value(i, j) + (value(i + 1, j) - value(i, j)) * sx
       const bottom = value(i, j + 1) + (value(i + 1, j + 1) - value(i, j + 1)) * sx
       const n = top + (bottom - top) * sy - 0.5
-      ctx.fillStyle = n > 0 ? `rgba(255,240,225,${n * 0.1})` : `rgba(0,0,0,${-n * 0.3})`
+      ctx.fillStyle = n > 0 ? `rgba(255,244,225,${n * 0.12})` : `rgba(0,0,0,${-n * 0.28})`
       ctx.fillRect(px, py, 4, 4)
     }
   }
 
-  // Speckle: independent per pixel pair, which tiles for free.
   for (let py = 0; py < GRAIN_PX; py += 2) {
     for (let px = 0; px < GRAIN_PX; px += 2) {
       const h = hash3(px, py, 5)
@@ -519,13 +959,12 @@ function buildGrainTile(): HTMLCanvasElement {
         ctx.fillStyle = `rgba(255,245,235,${(h - 0.93) * 1.3})`
         ctx.fillRect(px, py, 2, 2)
       } else if (h < 0.1) {
-        ctx.fillStyle = `rgba(0,0,0,${0.07 + h * 0.9})`
+        ctx.fillStyle = `rgba(0,0,0,${0.07 + h * 0.85})`
         ctx.fillRect(px, py, 2, 2)
       }
     }
   }
 
-  // Fractures, drawn three times across the tile edge so they wrap cleanly.
   ctx.lineCap = 'round'
   for (let c = 0; c < 6; c++) {
     let x = hash2(c, 11) * GRAIN_PX
@@ -542,13 +981,8 @@ function buildGrainTile(): HTMLCanvasElement {
       for (const oy of [-GRAIN_PX, 0, GRAIN_PX]) {
         ctx.beginPath()
         points.forEach(([px, py], k) => (k === 0 ? ctx.moveTo(px + ox, py + oy) : ctx.lineTo(px + ox, py + oy)))
-        ctx.strokeStyle = 'rgba(0,0,0,0.38)'
-        ctx.lineWidth = 1.6
-        ctx.stroke()
-        ctx.beginPath()
-        points.forEach(([px, py], k) => (k === 0 ? ctx.moveTo(px + ox, py + oy - 1) : ctx.lineTo(px + ox, py + oy - 1)))
-        ctx.strokeStyle = 'rgba(255,240,225,0.08)'
-        ctx.lineWidth = 0.8
+        ctx.strokeStyle = 'rgba(0,0,0,0.34)'
+        ctx.lineWidth = 1.5
         ctx.stroke()
       }
     }
@@ -556,43 +990,19 @@ function buildGrainTile(): HTMLCanvasElement {
   return canvas
 }
 
-function drawGrain(frame: DescentFrame, offset: number): void {
-  const { ctx } = frame
-  if (!grainPatterns.has(ctx)) {
-    grainTile ??= buildGrainTile()
-    grainPatterns.set(ctx, ctx.createPattern(grainTile, 'repeat'))
-  }
-  const pattern = grainPatterns.get(ctx)
+function drawGrainTo(
+  ctx: CanvasRenderingContext2D,
+  offset: number,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+): void {
+  grainTile ??= buildGrainTile()
+  const pattern = ctx.createPattern(grainTile, 'repeat')
   if (!pattern || typeof DOMMatrix === 'undefined') return
   const scale = GRAIN_WORLD / GRAIN_PX
   pattern.setTransform(new DOMMatrix([scale, 0, 0, scale, offset, offset * 0.37]))
   ctx.fillStyle = pattern
-  ctx.fillRect(frame.viewLeft - 2, frame.viewTop - 2, frame.viewRight - frame.viewLeft + 4, frame.viewBottom - frame.viewTop + 4)
-}
-
-/**
- * Darken the mass with distance from its surface.
- *
- * A gradient across the screen cannot follow a surface with spires in it, so
- * the profile itself is laid down again a few units deeper, three times, each
- * a translucent shadow. The lit skin of the rock stays bright and the bulk
- * behind it falls away into dark, which is what gives a cross-section depth
- * instead of a uniform grey fill.
- */
-function drawDepthShade(frame: DescentFrame, profile: number[], roof: boolean): void {
-  const { ctx, palette } = frame
-  const direction = roof ? -1 : 1
-  const from = Math.max(0, Math.floor((frame.viewLeft - 4) / TERRAIN_STEP))
-  const to = Math.min(profile.length - 1, Math.ceil((frame.viewRight + 4) / TERRAIN_STEP))
-  const cap = roof ? -200 : WORLD_HEIGHT + 200
-  ctx.fillStyle = css(palette.rockDark, 0.3)
-  for (const depth of [2.4, 5.5, 10]) {
-    ctx.beginPath()
-    ctx.moveTo(from * TERRAIN_STEP, cap)
-    for (let i = from; i <= to; i += 2) ctx.lineTo(i * TERRAIN_STEP, (profile[i] ?? 0) + direction * depth)
-    ctx.lineTo(to * TERRAIN_STEP, (profile[to] ?? 0) + direction * depth)
-    ctx.lineTo(to * TERRAIN_STEP, cap)
-    ctx.closePath()
-    ctx.fill()
-  }
+  ctx.fillRect(x, y, w, h)
 }

@@ -22,22 +22,33 @@ the same place Super Hexagon, Qix and Frogger get it.
 ## The games
 
 ### DESCENT — *no instruments*
-A survey drone landing in procedurally generated caverns, lit only by its own
-lamp. There is **no numeric readout in the world**: velocity is a vector line
-drawn from the hull, the pad under you glows green/amber/red by live approach
-quality, fuel is the length of the flame, and a radar-altimeter pip speeds up and
-changes pitch as you come down over a pad. Pad worth is the one thing written
-down, because choosing a pad is the decision the game turns on.
+An expedition survey drone landing in procedurally generated subterranean biomes
+(Sunlit Grotto, Crystal Vault, Sunken Cistern, Glow Hollow and Magma Rift), lit
+by its own lamp and biome atmosphere. There is **no numeric readout in the world**:
+velocity is a vector line drawn from the hull (shifting from dotted to solid
+double-chevron above safe speed), the pad under you signals live approach quality
+by colour *and* shape (solid + chevrons when good, dashed when fair, hazard
+stripes and warning strobes when too fast or tilted), fuel is the length of the
+flame, and a radar-altimeter pip speeds up and changes pitch as you come down
+over a pad. Pad worth is the one thing written down, because choosing a pad is
+the decision the game turns on.
 
 Each cavern opens on the whole cave with the drone holding station at the top;
-it drops on the first fresh press of a control (a finger still down from the last
-landing does not count), and a legend under the cave spells out each pad's worth
-and how much fuel it returns. In flight the camera follows the drone,
+it drops on the first fresh press of a control (keyboard, touch, or desktop
+click-and-drag to thrust and steer, right-click to survey), and a legend under
+the cave spells out each pad's worth and live fuel supply for *this* cavern.
+Caverns 1–4 ease pilots in progressively — Cavern 1 opens directly above an
+extra-wide ×1 depot in the Sunlit Grotto, Cavern 2 nudges the drop just past
+the depot edge so gentle steering is needed, and Caverns 3–4 gradually tighten
+tolerances and air cushion without a sudden cliff. From Cavern 2 onward, depot
+supply varies per cavern (full 3-pip depot, half 2-pip depot, or dry 1-pip
+depot with the 3-pip fuel cache shifted to the ×3 outpost) and consecutive
+depot visits return diminishing fuel — so the best pad always depends on
+reading *this* cave and your tank, never a rote pattern. Deeper caverns also
+introduce tapered thermal updraft plumes for free lift and floating survey
+cores (+900 × run mult, +10 fuel). In flight the camera follows the drone,
 zoomed by altitude and banked only slightly, and SURVEY pulls back to the whole
-cave again *and stops time* while held, so planning never costs altitude. Framing fits width *or* height, whichever is tighter, so a portrait
-phone sees the full cavern rather than a slit, and the shot stays clear of the
-HUD and the thumb controls; the controls' real height is measured, and a pad whose
-label would fall behind them gets an edge marker instead.
+cave again *and stops time* while held, so planning never costs altitude.
 
 Steering is rate-controlled: holding ◀/▶ leans the drone and letting go stops the
 turn, after which a gyro eases it back to level. The lean is capped, so a held
@@ -152,7 +163,7 @@ Modes: **DESCENT**, and **DAILY** (everyone descends the same cathedral).
 npm install
 npm run dev      # http://localhost:5173/arcade/
 npm run build    # typecheck + production build
-npm test         # 215 tests
+npm test         # 224 tests
 ```
 
 Deployed to GitHub Pages from `main` (see `.github/workflows/deploy.yml`), which
@@ -232,7 +243,7 @@ Shared foundations, all decided by measurement rather than taste:
 
 ## Tests
 
-215 tests. The game rules run as pure simulations in Node; the touch controls and
+224 tests. The game rules run as pure simulations in Node; the touch controls and
 initials entry run under jsdom.
 
 Beyond the usual unit coverage, several tests exist to catch the failures that

@@ -8,6 +8,7 @@ import {
   HITSTOP_LARGE, HITSTOP_HUGE,
 } from '../../lib/juice.ts'
 import { fitCanvas } from '../../lib/neon.ts'
+import { formatScore } from '../../lib/math.ts'
 import { getAudio, type DroneHandle } from '../../lib/audio.ts'
 import {
   FUEL_CAPACITY, altitude, approachQuality, createState, nextCavern, padAt, step,
@@ -40,21 +41,48 @@ function buzz(pattern: number | number[]): void {
   }
 }
 
-/** The game-over line: say what actually happened, in the pilot's terms. */
+/** The game-over line: say what actually happened AND what to try next from this run. */
 export function summaryFor(state: DescentState): string {
-  if (state.phase === 'stranded') {
-    return 'Out of fuel and stranded on bare rock. A dead-stick glide onto a pad would have refuelled you.'
+  const history = state.padHistory
+  let trailingChasms = 0
+  for (let i = history.length - 1; i >= 0 && history[i] === 8; i--) trailingChasms += 1
+
+  if (state.phase === 'stranded' || state.endedDry) {
+    if (trailingChasms >= 2) {
+      return `Ran dry after ${trailingChasms} chasms in a row — stop at a 3-pip depot or ×3 outpost to refuel before diving again.`
+    }
+    if (state.dryDepotsVisited > 0) {
+      return 'Tanks ran dry after visiting a low-supply depot — check the fuel pips on each cavern and take ×3 when the depot is dry.'
+    }
+    if (state.landings >= 2 && history.every((m) => m === 1)) {
+      return `Ran out after ${state.landings} depots — back-to-back depots yield less fuel; try ×3 or ×8 while the tank is full.`
+    }
+    if (state.landings === 0) {
+      return 'Tanks ran dry before touchdown. Pulse THRUST in short bursts and steer toward the glowing ×1 deck.'
+    }
+    if (state.phase === 'stranded') {
+      return 'Stranded dry on bare rock — watch the fuel pips and refuel at a 3-pip pad or ride ×3 before running low.'
+    }
+    return `Tanks ran dry on cavern ${state.cavern + 1} — refuel at a 3-pip depot or boosted ×3 outpost before pushing deeper.`
   }
+
   switch (state.crash) {
     case 'roof':
-      return 'Struck the roof too fast. The drone broke up.'
+      return 'Struck the roof too fast. Ease off HARD BURN near stalactites — normal THRUST never climbs fast enough to break the hull.'
     case 'tilted':
-      return 'Touched the pad leaning too far and tipped over.'
-    default:
-      if (state.endedDry) return 'Tanks ran dry and the drone fell.'
-      return (state.lastLanding?.padMultiplier ?? 0) > 0
-        ? 'Came down on the pad too fast. The legs gave way.'
-        : 'Hit the rock too fast. The drone broke up.'
+      return 'Touched the pad leaning too far. Let go of steer a beat before touchdown so the gyro levels your legs.'
+    default: {
+      const mult = state.lastLanding?.padMultiplier ?? 0
+      if (mult >= 8) {
+        return 'Came down in the ×8 chasm too fast. Brake above the spires before dropping into the shaft.'
+      }
+      if (mult > 0) {
+        return `Came down on the ×${mult} pad too fast. Pulse THRUST earlier until the velocity arrow turns dotted green.`
+      }
+      return state.landings === 0
+        ? 'Hit bare rock too fast. Steer gently over the glowing ×1 pad and tap THRUST to soften your drop.'
+        : 'Hit rock too fast. Hold SURVEY (↓) to pause time and pick a clear approach to your pad.'
+    }
   }
 }
 
@@ -68,8 +96,6 @@ const descent: GameModule = {
     const touch = isCoarsePointer()
 
     const state: DescentState = createState(rng, options.seed)
-    // Presentation draws from its own stream, so adding a dust mote never
-    // changes the cavern the pilot is flying.
     const view = createView(createRng(options.seed ^ 0x2b1c4d), state)
     let size = fitCanvas(canvas)
     let finished = false
@@ -81,14 +107,100 @@ const descent: GameModule = {
     let sinceScrape = 1
     let lowFuelWarned = 0
 
-    const renderOptions: RenderOptions = {
-      hardBurn: false, touch, insetTop: 0, insetBottom: 0, lampBoost: 1, sideControls: false,
+    // Desktop mouse controls (click-and-drag to thrust and steer; right-click to survey).
+    // Strictly mouse-only so phone touch buttons keep their dedicated split layout.
+    const mouse = {
+      down: false,
+      rightDown: false,
+      shift: false,
+      anchorX: 0,
+      anchorY: 0,
+      curX: 0,
+      curY: 0,
+      steer: 0 as -1 | 0 | 1,
     }
-    // Keep the shot clear of the HUD at the top and, on a phone, of the thumb
-    // controls, so a pad is never framed under a button. The right-hand stack
-    // (SURVEY, BURN, THRUST) is the tallest thing on screen; its real top edge
-    // is measured rather than guessed, because its size changes with the
-    // viewport and a guess that is 50 px short hides a pad behind SURVEY.
+    const MOUSE_DEADZONE = 18
+
+    const updateMouseSteer = (clientX: number, clientY: number) => {
+      const rect = canvas.getBoundingClientRect()
+      mouse.curX = clientX - rect.left
+      mouse.curY = clientY - rect.top
+      const dx = mouse.curX - mouse.anchorX
+      mouse.steer = dx < -MOUSE_DEADZONE ? -1 : dx > MOUSE_DEADZONE ? 1 : 0
+      view.mouseDrag.active = mouse.down
+      view.mouseDrag.anchorX = mouse.anchorX
+      view.mouseDrag.anchorY = mouse.anchorY
+      view.mouseDrag.curX = mouse.curX
+      view.mouseDrag.curY = mouse.curY
+      view.mouseDrag.steer = mouse.steer
+      view.mouseDrag.hardBurn = mouse.down && mouse.shift
+    }
+
+    const releaseMouse = () => {
+      mouse.down = false
+      mouse.rightDown = false
+      mouse.shift = false
+      mouse.steer = 0
+      view.mouseDrag.active = false
+    }
+
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.pointerType !== 'mouse') return
+      if (e.button === 2) {
+        mouse.rightDown = true
+        return
+      }
+      if (e.button !== 0) return
+      const rect = canvas.getBoundingClientRect()
+      mouse.down = true
+      mouse.shift = e.shiftKey
+      mouse.anchorX = e.clientX - rect.left
+      mouse.anchorY = e.clientY - rect.top
+      updateMouseSteer(e.clientX, e.clientY)
+      try { canvas.setPointerCapture(e.pointerId) } catch { /* ignore */ }
+    }
+
+    const onPointerMove = (e: PointerEvent) => {
+      if (e.pointerType !== 'mouse' || !mouse.down) return
+      mouse.shift = e.shiftKey
+      updateMouseSteer(e.clientX, e.clientY)
+    }
+
+    const onPointerUp = (e: PointerEvent) => {
+      if (e.pointerType !== 'mouse') return
+      if (e.button === 2) {
+        mouse.rightDown = false
+        return
+      }
+      releaseMouse()
+    }
+
+    const onContextMenu = (e: MouseEvent) => {
+      e.preventDefault()
+    }
+
+    canvas.addEventListener('pointerdown', onPointerDown)
+    canvas.addEventListener('pointermove', onPointerMove)
+    canvas.addEventListener('pointerup', onPointerUp)
+    canvas.addEventListener('pointercancel', releaseMouse)
+    canvas.addEventListener('contextmenu', onContextMenu)
+    window.addEventListener('blur', releaseMouse)
+
+    const isPortrait = () => size.width < size.height * 0.85
+    const motionQuery = window.matchMedia?.('(prefers-reduced-motion: reduce)')
+    const renderOptions: RenderOptions = {
+      hardBurn: false,
+      touch,
+      insetTop: 0,
+      insetBottom: 0,
+      lampBoost: 1,
+      sideControls: false,
+      reducedMotion: motionQuery?.matches === true,
+    }
+    const onMotionChange = (e: MediaQueryListEvent) => {
+      renderOptions.reducedMotion = e.matches
+    }
+    motionQuery?.addEventListener?.('change', onMotionChange)
     const CONTROLS_FALLBACK = 268
     const controlsInset = (): number => {
       const stack = canvas.parentElement?.querySelector('.touch-power')
@@ -100,14 +212,13 @@ const descent: GameModule = {
     const layout = () => {
       const compact = size.width <= 560
       const shortLandscape = size.height <= 460 && size.width > size.height
-      // A short landscape phone keeps its controls in the side corners, so the
-      // cave can use nearly the full height between them.
       renderOptions.insetTop = shortLandscape ? 56 : compact ? 82 : 96
       renderOptions.insetBottom = shortLandscape ? 20 : touch ? controlsInset() : 12
       renderOptions.lampBoost = touch || compact ? 1.3 : 1.1
       renderOptions.sideControls = touch && shortLandscape
     }
     layout()
+    resetCamera(view, isPortrait())
 
     const ctx = canvas.getContext('2d')
     if (!ctx) throw new Error('Canvas 2D is not available in this browser')
@@ -139,13 +250,16 @@ const descent: GameModule = {
       if (finished) return
       finished = true
       silenceEngine()
+      const best = state.bestLanding
+        ? `${formatScore(state.bestLanding.points)} (×${state.bestLanding.padMultiplier})`
+        : '—'
       emitter.emit('gameover', {
         score: state.score,
         summary: summaryFor(state),
         stats: [
           { label: 'LANDINGS', value: String(state.landings) },
           { label: 'PERFECT', value: String(state.perfectLandings) },
-          { label: 'RUN MULT', value: `x${state.runMultiplier}` },
+          { label: 'BEST LANDING', value: best },
           { label: 'DEEPEST', value: `CAVERN ${state.cavern + 1}` },
         ],
       })
@@ -200,9 +314,10 @@ const descent: GameModule = {
           return
         }
 
+        const portrait = isPortrait()
         if (state.phase === 'wrecked' || state.phase === 'stranded') {
           endingFor += dt
-          updateView(view, state, QUIET, dt)
+          updateView(view, state, { ...QUIET, portrait }, dt)
           if (endingFor >= END_BEAT) finish()
           input.endFrame()
           return
@@ -210,11 +325,11 @@ const descent: GameModule = {
 
         if (state.phase === 'landed') {
           transition += dt
-          updateView(view, state, { ...QUIET, transition: transition / CAVERN_PAUSE }, dt)
+          updateView(view, state, { ...QUIET, transition: transition / CAVERN_PAUSE, portrait }, dt)
           if (transition >= CAVERN_PAUSE) {
             transition = 0
             nextCavern(state, rng)
-            resetCamera(view)
+            resetCamera(view, portrait)
             lowFuelWarned = state.fuel / FUEL_CAPACITY < 0.25 ? 1 : 0
           }
           input.endFrame()
@@ -222,18 +337,24 @@ const descent: GameModule = {
           return
         }
 
-        hardBurn = input.state.space
+        hardBurn = input.state.space || (mouse.down && mouse.shift)
         const events = step(state, {
-          rotateLeft: input.state.left || input.pressed('left'),
-          rotateRight: input.state.right || input.pressed('right'),
-          thrust: input.state.up || input.pressed('up'),
-          survey: input.state.down,
+          rotateLeft: input.state.left || input.pressed('left') || (mouse.down && mouse.steer < 0),
+          rotateRight: input.state.right || input.pressed('right') || (mouse.down && mouse.steer > 0),
+          thrust: input.state.up || input.pressed('up') || (mouse.down && !mouse.shift),
+          survey: input.state.down || mouse.rightDown,
           hardBurn,
         }, dt, rng)
 
         if (events.released) {
           audio.play({ frequency: 300, endFrequency: 190, duration: 0.09, waveform: 'square', volume: 0.12 })
           juice.addTrauma(TRAUMA_SMALL * 0.4)
+        }
+
+        if (events.beaconCollected) {
+          audio.play({ frequency: 660, endFrequency: 990, duration: 0.18, waveform: 'sine', volume: 0.24 })
+          audio.play({ frequency: 990, endFrequency: 1320, duration: 0.24, waveform: 'triangle', volume: 0.18, attack: 0.08 })
+          buzz(14)
         }
 
         if (events.thrusting) {
@@ -248,8 +369,6 @@ const descent: GameModule = {
         fuelWarnings()
         altimeter(dt)
 
-        // A drone held against the roof scrapes every step; sound it as a grind,
-        // not a hundred and twenty impacts a second.
         sinceScrape += dt
         if (events.scraped && sinceScrape > 0.22) {
           sinceScrape = 0
@@ -270,19 +389,22 @@ const descent: GameModule = {
           juice.addTrauma(perfect ? TRAUMA_BIG : TRAUMA_SMALL)
           juice.freeze(HITSTOP_LARGE)
           juice.burst(state.ship.x, state.ship.y, {
-            count: perfect ? 34 : 14,
-            speed: [2, 9],
-            life: [0.4, 1],
-            size: [0.06, 0.18],
-            hue: perfect ? 150 : 40,
+            count: perfect ? 40 : 20,
+            speed: [2.5, 10],
+            life: [0.45, 1.15],
+            size: [0.07, 0.2],
+            hue: perfect ? 148 : 42,
           })
-          audio.play(perfect
-            ? { frequency: 520, endFrequency: 1180, duration: 0.5, waveform: 'sine', volume: 0.42 }
-            : { frequency: 320, endFrequency: 470, duration: 0.28, waveform: 'triangle', volume: 0.32 })
+          // Joyful celebratory touchdown fanfare (warm two-note chord, or 3-note major arpeggio on PERFECT).
           if (perfect) {
-            audio.play({ frequency: 780, endFrequency: 1560, duration: 0.6, waveform: 'sine', volume: 0.26 })
+            audio.play({ frequency: 523, endFrequency: 523, duration: 0.24, waveform: 'triangle', volume: 0.34 })
+            audio.play({ frequency: 659, endFrequency: 659, duration: 0.28, waveform: 'sine', volume: 0.32, attack: 0.07 })
+            audio.play({ frequency: 1046, endFrequency: 1174, duration: 0.52, waveform: 'sine', volume: 0.34, attack: 0.15 })
+          } else {
+            audio.play({ frequency: 392, endFrequency: 440, duration: 0.22, waveform: 'triangle', volume: 0.3 })
+            audio.play({ frequency: 587, endFrequency: 659, duration: 0.32, waveform: 'sine', volume: 0.26, attack: 0.08 })
           }
-          buzz(perfect ? [20, 50, 40] : 25)
+          buzz(perfect ? [20, 45, 40] : 25)
           thrustDrone?.setVolume(0)
         }
 
@@ -312,6 +434,9 @@ const descent: GameModule = {
           landed: events.landed !== undefined,
           wrecked: events.wrecked !== undefined,
           transition: 0,
+          inUpdraft: events.inUpdraft === true,
+          beaconCollected: events.beaconCollected,
+          portrait,
         }, dt)
 
         input.endFrame()
@@ -335,6 +460,7 @@ const descent: GameModule = {
     return {
       pause() {
         loop.pause()
+        releaseMouse()
         thrustDrone?.setVolume(0)
       },
       resume: () => loop.resume(),
@@ -342,7 +468,14 @@ const descent: GameModule = {
         loop.stop()
         thrustDrone?.stop()
         input.destroy()
+        canvas.removeEventListener('pointerdown', onPointerDown)
+        canvas.removeEventListener('pointermove', onPointerMove)
+        canvas.removeEventListener('pointerup', onPointerUp)
+        canvas.removeEventListener('pointercancel', releaseMouse)
+        canvas.removeEventListener('contextmenu', onContextMenu)
+        window.removeEventListener('blur', releaseMouse)
         window.removeEventListener('resize', onResize)
+        motionQuery?.removeEventListener?.('change', onMotionChange)
         emitter.clear()
       },
       on: emitter.on,

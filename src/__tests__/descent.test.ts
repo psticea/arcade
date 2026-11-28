@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import { createRng } from '../lib/prng.ts'
 import {
+  BEACON_FUEL,
+  BEACON_POINTS,
   CEILING_SAFE_SPEED,
   FUEL_CAPACITY,
   GRAVITY,
@@ -26,12 +28,15 @@ import {
   WORLD_WIDTH,
   approachQuality,
   altitude,
+  biomeFor,
   createState,
   createTerrain,
   groundUnderLegs,
   nextCavern,
   normaliseAngle,
   padAt,
+  padEffectiveRefuel,
+  padFuelPips,
   padRefuel,
   padUnderLegs,
   refuelScale,
@@ -41,6 +46,7 @@ import {
   type DescentInput,
   type DescentState,
 } from '../games/descent/simulation.ts'
+import { summaryFor } from '../games/descent/index.ts'
 
 const DT = 1 / 120
 const IDLE: DescentInput = {
@@ -761,5 +767,157 @@ describe('DESCENT feedback', () => {  it('approach quality falls as speed rises'
     expect(normaliseAngle(Math.PI * 2)).toBeCloseTo(0, 6)
     expect(normaliseAngle(Math.PI * 2.5)).toBeCloseTo(Math.PI * 0.5, 6)
     expect(normaliseAngle(-Math.PI * 2.5)).toBeCloseTo(-Math.PI * 0.5, 6)
+  })
+})
+
+describe('DESCENT biomes, updrafts and survey cores', () => {
+  it('progresses through distinct cavern biomes as depth increases', () => {
+    expect(biomeFor(0)).toBe('grotto')
+    expect(biomeFor(1)).toBe('crystal')
+    expect(biomeFor(2)).toBe('cistern')
+    expect(biomeFor(3)).toBe('hollow')
+    expect(biomeFor(4)).toBe('magma')
+    expect(biomeFor(5)).toBe('crystal')
+  })
+
+  it('aligns the opening grotto drop directly over a wide central x1 depot', () => {
+    for (let seed = 0; seed < 20; seed++) {
+      const state = createState(createRng(seed), seed)
+      const depot = state.terrain.pads.find((p) => p.multiplier === 1)!
+      expect(state.ship.x).toBeGreaterThan(depot.left + 2)
+      expect(state.ship.x).toBeLessThan(depot.right - 2)
+      expect(depot.right - depot.left).toBeGreaterThan(13)
+    }
+  })
+
+  it('places thermal updrafts clear of landing pads and provides gentle upward lift', () => {
+    let found = 0
+    for (let seed = 0; seed < 20; seed++) {
+      const terrain = createTerrain(createRng(seed), 2)
+      for (const updraft of terrain.updrafts) {
+        found += 1
+        for (const pad of terrain.pads) {
+          const gap = Math.max(pad.left - updraft.x, updraft.x - pad.right)
+          expect(gap).toBeGreaterThan(2)
+        }
+      }
+    }
+    expect(found).toBeGreaterThan(0)
+
+    const rng = createRng(4)
+    const state = released(createState(rng, 4))
+    nextCavern(state, rng)
+    released(state)
+    const updraft = state.terrain.updrafts[0]!
+    expect(updraft).toBeDefined()
+    state.ship.x = updraft.x
+    state.ship.y = (updraft.topY + updraft.bottomY) / 2
+    state.ship.vy = 0
+    const ev = step(state, IDLE, DT, rng)
+    expect(ev.inUpdraft).toBe(true)
+    // Lift counters most of gravity so fall acceleration is noticeably gentler.
+    expect(state.ship.vy).toBeLessThan(GRAVITY * DT * 0.5)
+  })
+
+  it('collects a floating survey core once for points and fuel', () => {
+    const rng = createRng(7)
+    const state = released(createState(rng, 7))
+    const beacon = state.terrain.beacon!
+    expect(beacon).toBeDefined()
+    state.fuel = 50
+    state.runMultiplier = 3
+    state.ship.x = beacon.x
+    state.ship.y = beacon.y
+    state.ship.vx = 0
+    state.ship.vy = 0
+
+    const first = step(state, IDLE, DT, rng)
+    expect(first.beaconCollected).toBeDefined()
+    expect(first.beaconCollected?.points).toBe(BEACON_POINTS * 3)
+    expect(first.beaconCollected?.fuel).toBeCloseTo(BEACON_FUEL, 5)
+    expect(state.score).toBe(BEACON_POINTS * 3)
+    expect(state.fuel).toBeCloseTo(50 + BEACON_FUEL, 5)
+
+    // Cannot be collected twice.
+    const second = step(state, IDLE, DT, rng)
+    expect(second.beaconCollected).toBeUndefined()
+  })
+
+  it('tracks the best landing across a multi-cavern run', () => {
+    const rng = createRng(9)
+    const state = released(createState(rng, 9))
+    expect(state.bestLanding).toBeUndefined()
+    dropOnto(state, 1, 0.4, 0)
+    const first = state.bestLanding!
+    expect(first.padMultiplier).toBe(1)
+    expect(first.points).toBeGreaterThan(0)
+    nextCavern(state, rng)
+    released(state)
+    dropOnto(state, 8, 0.4, 0)
+    expect(state.bestLanding!.padMultiplier).toBe(8)
+    expect(state.bestLanding!.points).toBeGreaterThan(first.points)
+  })
+
+  it('varies depot and outpost fuel supply per cavern and diminishes consecutive depot refuels', () => {
+    const depotPips = new Set<number>()
+    const outpostPips = new Set<number>()
+    for (let seed = 0; seed < 40; seed++) {
+      const terrain = createTerrain(createRng(seed), 2)
+      const depot = terrain.pads.find((p) => p.multiplier === 1)!
+      const outpost = terrain.pads.find((p) => p.multiplier === 3)!
+      const chasm = terrain.pads.find((p) => p.multiplier === 8)!
+      depotPips.add(padFuelPips(depot))
+      outpostPips.add(padFuelPips(outpost))
+      expect(padFuelPips(chasm)).toBe(1)
+      expect(padFuelPips(outpost)).toBeGreaterThanOrEqual(2)
+      // On a dry depot cavern, the x3 outpost becomes the highest-fuel pad.
+      if (padFuelPips(depot) === 1) {
+        expect(padEffectiveRefuel(outpost)).toBeGreaterThan(padEffectiveRefuel(depot))
+      }
+    }
+    expect(depotPips.has(3)).toBe(true)
+    expect(depotPips.has(1)).toBe(true)
+    expect(outpostPips.has(2)).toBe(true)
+    expect(outpostPips.has(3)).toBe(true)
+
+    // Back-to-back depot landings yield diminishing fuel.
+    const a = released(createState(createRng(3), 3))
+    a.fuel = 20
+    a.depotStreak = 0
+    const firstRefuel = dropOnto(a, 1, 0.4, 0).lastLanding!.refuel
+    const b = released(createState(createRng(3), 3))
+    b.fuel = 20
+    b.depotStreak = 2
+    const repeatRefuel = dropOnto(b, 1, 0.4, 0).lastLanding!.refuel
+    expect(repeatRefuel).toBeLessThan(firstRefuel * 0.6)
+  })
+
+  it('gives specific, run-tailored coaching on the end screen', () => {
+    const chasms = released(createState(createRng(1), 1))
+    chasms.phase = 'stranded'
+    chasms.endedDry = true
+    chasms.padHistory = [1, 8, 8, 8]
+    chasms.landings = 4
+    expect(summaryFor(chasms)).toMatch(/3 chasms in a row/i)
+
+    const depots = released(createState(createRng(2), 2))
+    depots.phase = 'wrecked'
+    depots.endedDry = true
+    depots.padHistory = [1, 1, 1]
+    depots.landings = 3
+    expect(summaryFor(depots)).toMatch(/3 depots/i)
+
+    const dryDepot = released(createState(createRng(3), 3))
+    dryDepot.phase = 'wrecked'
+    dryDepot.endedDry = true
+    dryDepot.dryDepotsVisited = 1
+    dryDepot.padHistory = [1, 3]
+    dryDepot.landings = 2
+    expect(summaryFor(dryDepot)).toMatch(/low-supply depot/i)
+
+    const roof = released(createState(createRng(4), 4))
+    roof.phase = 'wrecked'
+    roof.crash = 'roof'
+    expect(summaryFor(roof)).toMatch(/HARD BURN/i)
   })
 })

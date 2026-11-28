@@ -8,19 +8,22 @@ import {
   WORLD_WIDTH,
   altitude,
   terrainHeightAt,
+  type BeaconPickup,
   type DescentState,
 } from '../simulation.ts'
 
 /**
  * Presentation state for DESCENT.
  *
- * The simulation is pure and knows nothing about dust or suspension travel, so
- * everything the eye needs but the physics does not lives here and is advanced
- * on the same fixed timestep from a seeded stream. Pools are sized once.
+ * The simulation is pure and knows nothing about dust, sparks or suspension
+ * travel, so everything the eye needs lives here and advances on the same
+ * fixed timestep from a seeded stream. Pools are sized once.
  */
 
 const DUST_COUNT = 160
 const DEBRIS_COUNT = 9
+const CELEBRATION_COUNT = 56
+const FUEL_BEAD_COUNT = 16
 
 export interface Camera {
   angle: number
@@ -50,6 +53,46 @@ export interface DustMote {
   heat: number
 }
 
+/** Celebratory spark fired on landing or beacon pickup. */
+export interface CelebrationSpark {
+  x: number
+  y: number
+  vx: number
+  vy: number
+  life: number
+  maxLife: number
+  size: number
+  /** 0 gold, 1 emerald, 2 sky/tier. */
+  kind: number
+}
+
+/** Glowing amber fuel bead arcing from the landing pad up into the drone. */
+export interface FuelBead {
+  startX: number
+  startY: number
+  delay: number
+  progress: number
+  active: boolean
+}
+
+export interface BeaconPopup {
+  x: number
+  y: number
+  points: number
+  fuel: number
+  age: number
+}
+
+export interface MouseDragIndicator {
+  active: boolean
+  anchorX: number
+  anchorY: number
+  curX: number
+  curY: number
+  steer: -1 | 0 | 1
+  hardBurn: boolean
+}
+
 /** A piece of hull thrown clear by a wreck. */
 export interface Fragment {
   x: number
@@ -75,23 +118,30 @@ export interface DescentView {
   dust: DustMote[]
   dustCursor: number
   sinceDust: number
+  sparks: CelebrationSpark[]
+  fuelBeads: FuelBead[]
+  beaconPopup: BeaconPopup | undefined
   debris: Fragment[]
   /** 1 → 0 after a landing resolves. */
   landFlash: number
   /** 1 → 0 after scraping the roof or bumping rock. */
   scrapeFlash: number
+  /** 0..1 smooth indicator for riding an updraft. */
+  updraftGlow: number
   /** Seconds since the drone was wrecked or stranded, for the settle-and-fade. */
   wreckedFor: number
   /** Seconds since the current landing resolved, for the callout. */
   landedFor: number
   /** 0..1 black over the frame, for the cut between caverns. */
   fade: number
+  /** Desktop mouse drag steering state for optional HUD reticle. */
+  mouseDrag: MouseDragIndicator
   rng: Rng
 }
 
 export function createView(rng: Rng, state: DescentState): DescentView {
   const camera: Camera = { angle: 0, fitW: 0, fitH: 0, x: 0, y: 0, anchor: 0.5 }
-  frameOverview(camera)
+  frameOverview(camera, false)
   return {
     time: 0,
     camera,
@@ -103,14 +153,23 @@ export function createView(rng: Rng, state: DescentState): DescentView {
     })),
     dustCursor: 0,
     sinceDust: 0,
+    sparks: Array.from({ length: CELEBRATION_COUNT }, () => ({
+      x: 0, y: 0, vx: 0, vy: 0, life: 0, maxLife: 1, size: 0.12, kind: 0,
+    })),
+    fuelBeads: Array.from({ length: FUEL_BEAD_COUNT }, () => ({
+      startX: 0, startY: 0, delay: 0, progress: 0, active: false,
+    })),
+    beaconPopup: undefined,
     debris: Array.from({ length: DEBRIS_COUNT }, () => ({
       x: state.ship.x, y: state.ship.y, vx: 0, vy: 0, angle: 0, spin: 0, size: 0, heat: 0, shape: 0,
     })),
     landFlash: 0,
     scrapeFlash: 0,
+    updraftGlow: 0,
     wreckedFor: 0,
     landedFor: 0,
     fade: 1,
+    mouseDrag: { active: false, anchorX: 0, anchorY: 0, curX: 0, curY: 0, steer: 0, hardBurn: false },
     rng,
   }
 }
@@ -126,6 +185,9 @@ export interface ViewSignals {
   wrecked: boolean
   /** 0..1 how far through the pause between caverns we are. */
   transition: number
+  inUpdraft?: boolean
+  beaconCollected?: BeaconPickup
+  portrait?: boolean
 }
 
 export function updateView(
@@ -139,7 +201,18 @@ export function updateView(
   if (signals.landed) {
     view.landFlash = 1
     view.landedFor = 0
-    touchdownPuff(view, state, 14)
+    touchdownPuff(view, state, 18)
+    spawnCelebration(view, state)
+  }
+  if (signals.beaconCollected) {
+    view.beaconPopup = {
+      x: signals.beaconCollected.x,
+      y: signals.beaconCollected.y,
+      points: signals.beaconCollected.points,
+      fuel: signals.beaconCollected.fuel,
+      age: 0,
+    }
+    spawnBeaconBurst(view, signals.beaconCollected.x, signals.beaconCollected.y)
   }
   if (signals.scraped) view.scrapeFlash = 1
   if (signals.bumped > 0) {
@@ -150,8 +223,13 @@ export function updateView(
 
   view.landFlash = Math.max(0, view.landFlash - dt * 1.6)
   view.scrapeFlash = Math.max(0, view.scrapeFlash - dt * 3.2)
+  view.updraftGlow = damp(view.updraftGlow, signals.inUpdraft ? 1 : 0, 8, dt)
   if (state.phase === 'wrecked' || state.phase === 'stranded') view.wreckedFor += dt
   if (state.phase === 'landed') view.landedFor += dt
+  if (view.beaconPopup) {
+    view.beaconPopup.age += dt
+    if (view.beaconPopup.age > 1.5) view.beaconPopup = undefined
+  }
 
   // Cut to black at the end of the pause between caverns, and back up after.
   const fadeTarget = state.phase === 'landed' && signals.transition > 0.78 ? 1 : 0
@@ -160,9 +238,6 @@ export function updateView(
     : Math.max(0, view.fade - dt * 2.4)
 
   // --- Suspension -------------------------------------------------------------
-  // The legs take the landing so the hull does not have to. Compression is a
-  // spring driven by descent rate on contact, and it is the only thing that
-  // makes a soft touchdown *look* soft.
   const target = state.phase === 'landed' ? clamp(1 - (state.lastLanding?.softness ?? 1), 0.12, 1) : 0
   if (signals.landed) view.legVelocity += clamp((state.lastLanding?.speed ?? 0) * 0.6 + 0.9, 0.4, 3)
   if (signals.bumped > 0) view.legVelocity += clamp(signals.bumped * 0.5, 0.2, 1.5)
@@ -171,14 +246,92 @@ export function updateView(
   view.legs = clamp(view.legs + view.legVelocity * dt, 0, 1)
 
   // A lamp that wanders slightly keeps the pool of light from looking painted on.
-  const flicker = 0.94 + Math.sin(view.time * 5.1) * 0.03 + Math.sin(view.time * 17.3) * 0.02
-    + (view.rng.chance(dt * 0.35) ? -0.16 : 0)
+  const flicker = 0.95 + Math.sin(view.time * 5.1) * 0.025 + Math.sin(view.time * 17.3) * 0.015
+    + (view.rng.chance(dt * 0.25) ? -0.12 : 0)
   const dead = state.phase === 'wrecked' || state.phase === 'stranded'
   view.lamp = damp(view.lamp, dead ? 0.15 : flicker, dead ? 2.5 : 11, dt)
 
   updateDust(view, state, signals, dt)
+  updateCelebration(view, dt)
   updateDebris(view, state, dt)
-  updateCamera(view.camera, state, dt)
+  updateCamera(view.camera, state, dt, signals.portrait ?? false)
+}
+
+function spawnCelebration(view: DescentView, state: DescentState): void {
+  const { ship } = state
+  const perfect = state.lastLanding?.perfect === true
+  const count = perfect ? CELEBRATION_COUNT : Math.round(CELEBRATION_COUNT * 0.55)
+  const groundY = terrainHeightAt(state.terrain, ship.x)
+
+  for (let i = 0; i < count; i++) {
+    const s = view.sparks[i]
+    if (!s) continue
+    const side = i % 2 === 0 ? -1 : 1
+    const angle = -Math.PI / 2 + view.rng.range(-1.15, 1.15)
+    const speed = view.rng.range(perfect ? 4.5 : 2.8, perfect ? 13 : 8.5)
+    s.x = ship.x + side * LEG_SPREAD * view.rng.range(0.4, 1.1)
+    s.y = groundY - view.rng.range(0.05, 0.35)
+    s.vx = Math.cos(angle) * speed
+    s.vy = Math.sin(angle) * speed - view.rng.range(1, 3.5)
+    s.maxLife = view.rng.range(0.55, perfect ? 1.35 : 0.95)
+    s.life = s.maxLife
+    s.size = view.rng.range(0.1, perfect ? 0.24 : 0.18)
+    s.kind = perfect ? (i % 3 === 0 ? 1 : 0) : (i % 2 === 0 ? 0 : 2)
+  }
+
+  // Glowing amber fuel beads stream up from the deck into the drone's belly.
+  const refuel = state.lastLanding?.refuel ?? 0
+  const beadCount = refuel > 0.5 ? clamp(Math.round(refuel / 2.2), 4, FUEL_BEAD_COUNT) : 0
+  for (let i = 0; i < view.fuelBeads.length; i++) {
+    const b = view.fuelBeads[i]!
+    if (i < beadCount) {
+      const side = i % 2 === 0 ? -1 : 1
+      b.startX = ship.x + side * view.rng.range(0.9, 2.6)
+      b.startY = groundY - 0.12
+      b.delay = i * 0.065
+      b.progress = 0
+      b.active = true
+    } else {
+      b.active = false
+    }
+  }
+}
+
+function spawnBeaconBurst(view: DescentView, x: number, y: number): void {
+  for (let i = 0; i < 24; i++) {
+    const s = view.sparks[i]
+    if (!s) continue
+    const angle = (i / 24) * Math.PI * 2 + view.rng.range(-0.15, 0.15)
+    const speed = view.rng.range(2.5, 8)
+    s.x = x
+    s.y = y
+    s.vx = Math.cos(angle) * speed
+    s.vy = Math.sin(angle) * speed
+    s.maxLife = view.rng.range(0.45, 0.9)
+    s.life = s.maxLife
+    s.size = view.rng.range(0.09, 0.2)
+    s.kind = i % 2 === 0 ? 0 : 1
+  }
+}
+
+function updateCelebration(view: DescentView, dt: number): void {
+  for (const s of view.sparks) {
+    if (s.life <= 0) continue
+    s.life -= dt
+    s.x += s.vx * dt
+    s.y += s.vy * dt
+    s.vx *= Math.exp(-1.8 * dt)
+    s.vy += 5.5 * dt
+  }
+  for (const b of view.fuelBeads) {
+    if (!b.active) continue
+    if (b.delay > 0) {
+      b.delay -= dt
+      continue
+    }
+    b.progress += dt * 1.7
+    if (b.progress >= 1) b.active = false
+  }
 }
 
 /** A ring of dust kicked off the rock by the feet arriving. */
@@ -238,13 +391,6 @@ function updateDebris(view: DescentView, state: DescentState, dt: number): void 
   }
 }
 
-/**
- * Dust blown off the rock by the exhaust.
- *
- * It only appears inside ground effect, which makes it a *reading* of altitude
- * rather than decoration: a pilot who sees dust knows the rock is close enough
- * that the engine is starting to push back, without any gauge saying so.
- */
 function updateDust(
   view: DescentView,
   state: DescentState,
@@ -287,49 +433,43 @@ function updateDust(
   }
 }
 
-/** Frame the whole cavern: used while holding at the top and while surveying. */
-function frameOverview(camera: Camera): void {
-  camera.fitW = WORLD_WIDTH + 4
+/**
+ * Frame the whole cavern: on portrait phones, pads sit within x ∈ [13..67], so
+ * framing 68 world units across zooms the cave in noticeably bigger and fills
+ * the viewport cleanly between the top header and the bottom legend cards.
+ */
+function frameOverview(camera: Camera, portrait: boolean): void {
+  camera.fitW = portrait ? 68.5 : WORLD_WIDTH + 4
   camera.fitH = WORLD_HEIGHT + 2
   camera.x = WORLD_WIDTH / 2
-  camera.y = WORLD_HEIGHT / 2
-  camera.anchor = 0.5
+  camera.y = portrait ? WORLD_HEIGHT * 0.48 : WORLD_HEIGHT / 2
+  camera.anchor = portrait ? 0.45 : 0.5
 }
 
 /** Cut straight to the overview, for the start of a new cavern. */
-export function resetCamera(view: DescentView): void {
-  frameOverview(view.camera)
+export function resetCamera(view: DescentView, portrait = false): void {
+  frameOverview(view.camera, portrait)
   view.camera.angle = 0
   view.legs = 0
   view.legVelocity = 0
+  view.beaconPopup = undefined
+  for (const b of view.fuelBeads) b.active = false
 }
 
-/** Look target for the overview, reused so the camera allocates nothing. */
 const overview: Camera = { angle: 0, fitW: 0, fitH: 0, x: 0, y: 0, anchor: 0.5 }
-frameOverview(overview)
 
-/**
- * The camera.
- *
- * Two shots. While the drone holds station at the top of a cavern, and while
- * the pilot holds SURVEY, it pulls back to the whole cave — every pad, every
- * spire — because choosing where to land is the game's main decision and it
- * cannot be made through a keyhole. In flight it follows the drone, zoomed by
- * altitude so the rock underneath is always in frame and the final approach
- * is a close-up, the way the original Lunar Lander did it.
- *
- * It banks a little with the drone for weight, but only a little: on a phone,
- * with a thumb on each side of the screen, losing track of which way is down
- * is the difference between a hard game and an unfair one.
- */
-export function updateCamera(camera: Camera, state: DescentState, dt: number): void {
+export function updateCamera(
+  camera: Camera,
+  state: DescentState,
+  dt: number,
+  portrait = false,
+): void {
   const wide = state.holding || state.surveying
   camera.angle = damp(camera.angle, wide ? 0 : -state.ship.angle * 0.12, 6, dt)
 
-  // SURVEY stops the clock, so its pull-back can be quick without costing the
-  // pilot anything; the hold overview eases out more gently.
   const pull = state.surveying ? 8 : 4
   if (wide) {
+    frameOverview(overview, portrait)
     camera.fitW = damp(camera.fitW, overview.fitW, pull, dt)
     camera.fitH = damp(camera.fitH, overview.fitH, pull, dt)
     camera.x = damp(camera.x, overview.x, pull, dt)
@@ -339,15 +479,11 @@ export function updateCamera(camera: Camera, state: DescentState, dt: number): v
   }
 
   const clearance = altitude(state)
-  // High up the zoom stays wide enough to keep a pad or two in frame; it only
-  // closes in for the last stretch of an approach.
   const framed = clamp(clearance * 1.4 + 14, 18, 52)
   camera.fitH = damp(camera.fitH, framed, 4.5, dt)
   camera.fitW = damp(camera.fitW, framed * 0.8, 4.5, dt)
   camera.anchor = damp(camera.anchor, 0.36, 4.5, dt)
 
-  // Lead the camera slightly into the direction of travel, and drop it so the
-  // ground the drone is heading for is on screen before it is needed.
   const leadX = clamp(state.ship.vx * 0.5, -5, 5)
   const leadY = clamp(state.ship.vy * 0.35, -3, 4)
   camera.x = damp(camera.x, state.ship.x + leadX, 6, dt)

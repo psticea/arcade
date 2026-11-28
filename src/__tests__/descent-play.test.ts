@@ -7,6 +7,7 @@ import {
   createState,
   nextCavern,
   padAt,
+  padEffectiveRefuel,
   step,
   terrainHeightAt,
   type DescentInput,
@@ -216,15 +217,30 @@ function expedition(seed: number, choose: (state: DescentState) => number) {
   return { score: state.score, caverns: state.cavern, fuelAfter }
 }
 
-/** Nearest pad, with the richer ones treated as closer while the tank allows. */
-function readTheCave(state: DescentState): number {
+/**
+ * Read THIS cavern's live fuel supply and alternate chasm gambles with whichever
+ * pad (full x1 depot or boosted x3 outpost) actually carries the fuel reserve.
+ */
+function readCaveSupply(state: DescentState): number {
+  const depot = state.terrain.pads.find((p) => p.multiplier === 1)!
+  const outpost = state.terrain.pads.find((p) => p.multiplier === 3)!
+  const bestFuelPad = padEffectiveRefuel(outpost) >= padEffectiveRefuel(depot) ? 3 : 1
+  return state.landings % 2 === 0 ? 8 : bestFuelPad
+}
+
+/** Rote counter ignoring each cavern's fuel supply (always alternates x8 and x1). */
+function roteAlternate(state: DescentState): number {
+  return state.landings % 2 === 0 ? 8 : 1
+}
+
+/** Blindly drop onto whichever pad is horizontally closest, ignoring fuel. */
+function nearestPad(state: DescentState): number {
   let best = 1
-  let bestCost = Infinity
+  let bestDist = Infinity
   for (const pad of state.terrain.pads) {
-    const distance = Math.abs((pad.left + pad.right) / 2 - state.ship.x)
-    const cost = distance / (state.fuel > 45 ? Math.sqrt(pad.multiplier) : 1)
-    if (cost < bestCost) {
-      bestCost = cost
+    const d = Math.abs((pad.left + pad.right) / 2 - state.ship.x)
+    if (d < bestDist) {
+      bestDist = d
       best = pad.multiplier
     }
   }
@@ -232,18 +248,155 @@ function readTheCave(state: DescentState): number {
 }
 
 describe('DESCENT fuel clock', () => {
-  it('landing only on the x1 depot still starves, and loses to reading the cave', () => {
+  it('reading cavern supply and tank beats rote alternation, nearest-pad, and single-pad play', () => {
     let safeScore = 0
-    let mixedScore = 0
-    for (let seed = 0; seed < 8; seed++) {
+    let outpostScore = 0
+    let nearestScore = 0
+    let chasmScore = 0
+    let roteScore = 0
+    let caveReaderScore = 0
+    for (let seed = 0; seed < 24; seed++) {
       const safe = expedition(seed, () => 1)
-      // Even a perfect diet of depots runs the tank down: the middle of a run
-      // has to carry pressure, not just its end.
       expect(safe.caverns).toBeLessThan(25)
       expect(Math.min(...safe.fuelAfter.slice(3, 10))).toBeLessThan(70)
       safeScore += safe.score
-      mixedScore += expedition(seed, readTheCave).score
+      outpostScore += expedition(seed, () => 3).score
+      nearestScore += expedition(seed, nearestPad).score
+      chasmScore += expedition(seed, () => 8).score
+      roteScore += expedition(seed, roteAlternate).score
+      caveReaderScore += expedition(seed, readCaveSupply).score
     }
-    expect(mixedScore).toBeGreaterThan(safeScore * 1.5)
+    expect(caveReaderScore).toBeGreaterThan(roteScore * 1.15)
+    expect(caveReaderScore).toBeGreaterThan(nearestScore * 1.2)
+    expect(caveReaderScore).toBeGreaterThan(outpostScore * 1.15)
+    expect(caveReaderScore).toBeGreaterThan(safeScore * 2.5)
+    expect(caveReaderScore).toBeGreaterThan(chasmScore * 1.8)
+    // x3 is genuinely viable — never a dead option.
+    expect(outpostScore).toBeGreaterThan(safeScore * 1.5)
+  })
+
+  it('ramps difficulty smoothly across caverns 1-3 without a cliff, and cavern 2 needs steering', () => {
+    const idle: DescentInput = {
+      rotateLeft: false, rotateRight: false, thrust: false, survey: false, hardBurn: false,
+    }
+    const noviceLands = (depth: number, seeds = 40) => {
+      let landed = 0
+      const stepDt = 1 / 60
+      for (let seed = 0; seed < seeds; seed++) {
+        const rng = createRng(seed)
+        const st = createState(rng, seed)
+        for (let c = 0; c < depth; c++) nextCavern(st, rng)
+        released(st)
+        const b = createRng(seed * 7 + 1)
+        const hist: { vy: number; x: number }[] = []
+        let thrust = false
+        let steer = 0
+        let steerT = 0
+        for (let i = 0; i < Math.round(60 / stepDt) && st.phase === 'flying'; i++) {
+          hist.push({ vy: st.ship.vy, x: st.ship.x })
+          const seen = hist[Math.max(0, hist.length - 1 - Math.round(0.25 / stepDt))]!
+          if (seen.vy > 3) thrust = true
+          else if (seen.vy < 0.2) thrust = false
+          steerT -= stepDt
+          if (steerT <= 0) {
+            steerT = b.range(0.2, 0.6)
+            const pad = st.terrain.pads.find((p) => p.multiplier === 1)!
+            const dx = (pad.left + pad.right) / 2 - seen.x
+            steer = Math.abs(dx) < 2 ? 0 : Math.sign(dx)
+            if (b.chance(0.15)) steer = b.chance(0.5) ? 1 : -1
+          }
+          const tilt = st.ship.angle
+          step(st, {
+            ...idle,
+            thrust,
+            rotateLeft: steer < 0 && tilt > -0.3,
+            rotateRight: steer > 0 && tilt < 0.3,
+          }, stepDt, rng)
+        }
+        if (st.phase === 'landed') landed += 1
+      }
+      return landed
+    }
+
+    const blindTapLands = (depth: number, seeds = 40) => {
+      let landed = 0
+      const stepDt = 1 / 60
+      for (let seed = 0; seed < seeds; seed++) {
+        const rng = createRng(seed)
+        const st = createState(rng, seed)
+        for (let c = 0; c < depth; c++) nextCavern(st, rng)
+        released(st)
+        for (let i = 0; i < Math.round(40 / stepDt) && st.phase === 'flying'; i++) {
+          step(st, { ...idle, thrust: (i * stepDt) % 0.6 < 0.24 }, stepDt, rng)
+        }
+        if (st.phase === 'landed') landed += 1
+      }
+      return landed
+    }
+
+    const c1 = noviceLands(0)
+    const c2 = noviceLands(1)
+    const c3 = noviceLands(2)
+    const c5 = noviceLands(4)
+    expect(c1).toBeGreaterThanOrEqual(30)
+    expect(c2).toBeGreaterThanOrEqual(Math.floor(c1 * 0.6))
+    // No cliff at cavern 3 either!
+    expect(c3).toBeGreaterThanOrEqual(Math.floor(c2 * 0.6))
+    expect(c3).toBeGreaterThan(c5)
+    // Cavern 1 welcomes blind tapping; Cavern 2 requires steering.
+    expect(blindTapLands(0)).toBeGreaterThanOrEqual(35)
+    expect(blindTapLands(1)).toBeLessThan(15)
+  })
+
+  it('welcomes beginners on Cavern 1 while escalating so random play fails deeper down', () => {
+    const idle: DescentInput = {
+      rotateLeft: false, rotateRight: false, thrust: false, survey: false, hardBurn: false,
+    }
+    let tapLands = 0
+    let randomC0Lands = 0
+    let randomC2Lands = 0
+
+    for (let seed = 0; seed < 40; seed++) {
+      // Casual rhythmic THRUST tapping (no steering) on Cavern 1.
+      const tapRng = createRng(seed)
+      const tapState = released(createState(tapRng, seed))
+      for (let i = 0; i < Math.round(30 / DT) && tapState.phase === 'flying'; i++) {
+        step(tapState, { ...idle, thrust: (i * DT) % 0.6 < 0.24 }, DT, tapRng)
+      }
+      if (tapState.phase === 'landed') tapLands += 1
+
+      // Random mashing on Cavern 1 vs Cavern 3.
+      for (const depth of [0, 2] as const) {
+        const rng = createRng(seed)
+        const bot = createRng(seed * 97 + 13)
+        const st = createState(rng, seed)
+        for (let c = 0; c < depth; c++) nextCavern(st, rng)
+        released(st)
+        let hold = 0
+        let cur = { ...idle }
+        for (let i = 0; i < Math.round(35 / DT) && st.phase === 'flying'; i++) {
+          hold -= DT
+          if (hold <= 0) {
+            hold = bot.range(0.12, 0.35)
+            cur = {
+              rotateLeft: bot.chance(0.18),
+              rotateRight: bot.chance(0.18),
+              thrust: bot.chance(0.42),
+              survey: false,
+              hardBurn: false,
+            }
+          }
+          step(st, cur, DT, rng)
+        }
+        if (st.phase === 'landed') {
+          if (depth === 0) randomC0Lands += 1
+          else randomC2Lands += 1
+        }
+      }
+    }
+
+    expect(tapLands).toBeGreaterThanOrEqual(35)
+    expect(randomC0Lands).toBeGreaterThan(0)
+    expect(randomC0Lands).toBeGreaterThan(randomC2Lands)
   })
 })
