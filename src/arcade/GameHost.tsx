@@ -23,7 +23,7 @@ const HUD_INTERVAL_MS = 80
  * mashing SPACE at the moment of death otherwise lands those presses on
  * CONFIRM or PLAY AGAIN and never sees their score.
  */
-export const END_SCREEN_GUARD_MS = 600
+export const END_SCREEN_GUARD_MS = 900
 
 /**
  * Hosts one game: owns the canvas, mounts the module, and renders the chrome
