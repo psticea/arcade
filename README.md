@@ -107,9 +107,12 @@ square too.
 
 The board is portrait and built for a phone: one swipe anywhere is one hop (keep
 the finger down to keep hopping), tap to hop the way Mama faces, FLAP under the
-right thumb. The art is a sunny storybook park with ink outlines — cars with headlight
-eyes and grins, grumpy trucks, sleepy turtles that turn orange and sweat before
-they dive, and ducklings that wave when Mama comes close.
+right thumb; on desktop, arrows or clicking/dragging the board hop and SPACE or
+right-clicking flaps. Traffic flow and lane mix vary between runs, and from
+level 5 the park rotates distinct conditions (Delivery Rush, Turtle Tide, Rush
+Hour, Swift Current). The art is a sunny storybook park with ink outlines — cars
+with headlight eyes and grins, grumpy trucks, sleepy turtles that turn orange
+and sweat before they dive, and ducklings that wave when Mama comes close.
 
 Modes: **ARCADE**, and **DAILY** (everyone gets the same traffic).
 

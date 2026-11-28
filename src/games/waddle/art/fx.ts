@@ -122,7 +122,7 @@ export function drawParticles(ctx: CanvasRenderingContext2D, list: readonly Part
   ctx.restore()
 }
 
-export interface Popup { x: number; y: number; text: string; colour: string; size: number; age: number; life: number }
+export interface Popup { x: number; y: number; text: string; colour: string; size: number; age: number; life: number; drift?: number }
 export interface Banner { title: string; sub: string; colour: string; age: number; life: number }
 
 export function drawPopups(ctx: CanvasRenderingContext2D, popups: readonly Popup[], T: number, boardW = Infinity): void {
@@ -139,7 +139,8 @@ export function drawPopups(ctx: CanvasRenderingContext2D, popups: readonly Popup
     // Keep every popup on the board: never up into the HUD, never off a side.
     const half = ctx.measureText(p.text).width / 2 + 4
     const x = Number.isFinite(boardW) ? clamp(p.x * T, half, Math.max(half, boardW - half)) : p.x * T
-    const y = Math.max(size * 0.7, p.y * T - t * T * 0.8)
+    const drift = p.drift ?? -0.8
+    const y = Math.max(size * 0.7, p.y * T + t * T * drift)
     ctx.lineWidth = Math.max(3, size * 0.22)
     ctx.strokeStyle = P.INK
     ctx.strokeText(p.text, x, y)

@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import { createRng } from '../lib/prng.ts'
 import {
-  BUMP_TIME, COLS, FINAL_BUMP_TIME, FIRST_EXTRA_LIFE, FLAP_RECHARGE, HOP_PER_DUCKLING, MEDIAN_ROW, NEST_COLS, NEST_ROW, POINTS, POND_ROW, RING,
-  clearBonus, createState, flapTarget, gapBounds, hopTime, laneAt, levelParams, setupLevel, step, supportAt,
+  BUMP_TIME, COLS, FINAL_BUMP_TIME, FIRST_EXTRA_LIFE, FLAP_RECHARGE, HOP_PER_DUCKLING, MEDIAN_ROW, NEST_COLS, NEST_ROW, POINTS, POND_ROW, READY_TIME, RING,
+  buildSummary, clearBonus, createState, flapTarget, gapBounds, hopTime, laneAt, levelParams, recommendedLineSize, setupLevel, step, supportAt, trafficAt,
   type Dir, type WaddleEvents, type WaddleInput, type WaddleState,
 } from '../games/waddle/simulation.ts'
 
@@ -104,6 +104,95 @@ describe('WADDLE board', () => {
         }
       }
     }
+  })
+
+  it('level 1 opens with a clear first-road gap and ignores held keys after respawn until released', () => {
+    for (let seed = 0; seed < 12; seed++) {
+      const state = createState(createRng(seed))
+      run(state, READY_TIME + 0.02, NONE, seed)
+      expect(state.phase).toBe('play')
+      expect(trafficAt(state, POND_ROW - 1, MID)).toBe(false)
+      expect(trafficAt(state, POND_ROW - 2, MID)).toBe(false)
+    }
+
+    const state = playing()
+    clearLanes(state)
+    parkCar(state, POND_ROW - 1, MID)
+    hop(state, UP)
+    expect(state.phase).toBe('bumped')
+    run(state, BUMP_TIME + 0.4, { dx: 0, dy: -1 })
+    expect(state.phase).toBe('play')
+    expect(state.duck.y).toBe(POND_ROW)
+    hop(state, LEFT)
+    expect(state.duck.x).toBe(MID - 1)
+  })
+
+  it('levels 5+ rotate distinct park themes with alternating lane directions', () => {
+    const seen = new Set<string>()
+    for (let seed = 0; seed < 12; seed++) {
+      const rng = createRng(seed)
+      const state = createState(rng)
+      let prev = state.theme
+      for (let level = 5; level <= 8; level++) {
+        state.level = level
+        setupLevel(state, rng)
+        expect(state.theme).not.toBe('park')
+        if (level > 5) expect(state.theme).not.toBe(prev)
+        prev = state.theme
+        seen.add(state.theme)
+        const river = state.lanes.filter((l) => l.row < MEDIAN_ROW).sort((a, b) => a.row - b.row)
+        const road = state.lanes.filter((l) => l.row > MEDIAN_ROW).sort((a, b) => a.row - b.row)
+        for (let i = 1; i < river.length; i++) expect(river[i]?.dir).toBe(-(river[i - 1]?.dir ?? 1))
+        for (let i = 1; i < road.length; i++) expect(road[i]?.dir).toBe(-(road[i - 1]?.dir ?? 1))
+      }
+    }
+    expect(seen.size).toBe(4)
+  })
+})
+
+describe('WADDLE feedback', () => {
+  it('names where and why the line broke and suggests a line size and next move', () => {
+    const state = playing()
+    clearLanes(state)
+    place(state, MID, POND_ROW - 1)
+    state.stats.delivered = 2
+    state.stats.biggestFamily = 2
+    state.stats.reachedNests = true
+    state.line = [0, 1, 2, 3].map((i) => ({
+      x: MID, y: POND_ROW - 2 - i, fromX: MID, fromY: POND_ROW - 2 - i, hop: 1, hopTime: 0.13, flying: false, nest: i, fresh: false,
+    }))
+    for (let i = 0; i < 4; i++) state.nests[i] = 'following'
+    parkCar(state, POND_ROW - 4, MID)
+    const log = run(state, 0.05)
+    const info = log.find((e) => e.breakInfo)?.breakInfo
+    expect(info?.ducklingPos).toBe(3)
+    expect(info?.lineLength).toBe(4)
+    const summary = buildSummary(state)
+    expect(summary).toMatch(/#3 of 4/)
+    expect(summary).toMatch(/lane/)
+    expect(summary).toMatch(/grass/i)
+    expect(summary).toContain(String(recommendedLineSize(state)))
+  })
+
+  it('gives zero-delivery runs a concrete next move and scaffolds clean small-line runs upward', () => {
+    const early = playing()
+    clearLanes(early)
+    parkCar(early, POND_ROW - 1, MID)
+    hop(early, UP)
+    const earlyMsg = buildSummary(early)
+    expect(earlyMsg).toMatch(/first road lane/)
+    expect(earlyMsg).toMatch(/FLAP|gap/i)
+
+    const clean = playing()
+    clean.stats.delivered = 5
+    clean.stats.biggestFamily = 1
+    clean.stats.breaks = 0
+    expect(recommendedLineSize(clean)).toBe(2)
+    expect(buildSummary(clean)).toMatch(/2 ducklings/i)
+
+    clean.stats.biggestFamily = 2
+    expect(recommendedLineSize(clean)).toBe(3)
+    expect(buildSummary(clean)).toMatch(/line of 3/i)
   })
 })
 
@@ -591,7 +680,7 @@ describe('WADDLE playability', () => {
     expect(results.filter((r) => r.cleared).length).toBeGreaterThanOrEqual(14)
   })
 
-  it('no family size dominates: a careful bot scores most with a middling line', () => {
+  it('no family size dominates: a careful bot scores most with a middling line, and skilled play beats random/rushing', () => {
     // A careful player looks well ahead and hates losing ducklings.
     const seeds = Array.from({ length: 6 }, (_, seed) => seed)
     const session = (family: number) => seeds.map((s) => playBot(s, family, 1, 150, false, 80, 25))
@@ -602,4 +691,36 @@ describe('WADDLE playability', () => {
     // ...but the full line loses far more ducklings, and each one costs clear bonus, so it scores less than three.
     expect(total(five, 'lost')).toBeGreaterThan(total(three, 'lost') * 3)
     expect(total(three, 'score')).toBeGreaterThan(total(five, 'score'))
-  })})
+
+    // Random and blind-rushing inputs score near zero compared to skilled play,
+    // while Level 1 is gentle enough that a rushing child reaches the middle grass most runs.
+    const randomScores = seeds.map((seed) => {
+      const rng = createRng(seed)
+      const moveRng = createRng(seed + 100)
+      const state = createState(rng)
+      for (let i = 0; i < 60 * 60 && state.phase !== 'over'; i++) {
+        const turn = i % 15 === 0 ? ([UP, DOWN, LEFT, RIGHT][moveRng.int(0, 3)] ?? UP) : null
+        step(state, { dx: 0, dy: 0, turn }, BOT_DT, rng)
+      }
+      return state.score
+    })
+    let rusherReachedMedian = 0
+    const rusherScores = seeds.map((seed) => {
+      const rng = createRng(seed)
+      const state = createState(rng)
+      let minY = POND_ROW
+      for (let i = 0; i < 60 * 60 && state.phase !== 'over'; i++) {
+        const turn = i % 21 === 0 ? UP : null
+        step(state, { dx: 0, dy: 0, turn }, BOT_DT, rng)
+        if (state.duck.y < minY) minY = state.duck.y
+      }
+      if (minY <= MEDIAN_ROW) rusherReachedMedian += 1
+      return state.score
+    })
+    const randomTotal = randomScores.reduce((a, b) => a + b, 0)
+    const rusherTotal = rusherScores.reduce((a, b) => a + b, 0)
+    expect(rusherReachedMedian).toBeGreaterThanOrEqual(4)
+    expect(total(three, 'score')).toBeGreaterThan(randomTotal * 5 + 5000)
+    expect(total(three, 'score')).toBeGreaterThan(rusherTotal * 5 + 5000)
+  })
+})

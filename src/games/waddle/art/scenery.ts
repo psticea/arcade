@@ -71,10 +71,20 @@ function clamp01(v: number): number {
   return Math.max(0, Math.min(1, v))
 }
 
-/** Everything that never moves, painted once per canvas size into `ctx`. */
-export function paintScenery(ctx: CanvasRenderingContext2D, layout: Layout, width: number, height: number): void {
+/** Everything that never moves, painted once per canvas size and level into `ctx`. */
+export function paintScenery(ctx: CanvasRenderingContext2D, layout: Layout, width: number, height: number, level = 1): void {
   const { tile: T, ox, oy, w, h, ext } = layout
   paintBackdrop(ctx, width, height)
+  // Soft deep-pine canopy behind the shell's top HUD so its faint labels read cleanly.
+  if (!layout.side && oy > 24) {
+    const canopy = ctx.createLinearGradient(0, 0, 0, oy + 12)
+    canopy.addColorStop(0, 'rgba(6, 16, 12, 0.52)')
+    canopy.addColorStop(0.75, 'rgba(6, 16, 12, 0.24)')
+    canopy.addColorStop(1, 'rgba(6, 16, 12, 0)')
+    ctx.fillStyle = canopy
+    ctx.fillRect(0, 0, width, oy + 12)
+  }
+  const seedShift = (level - 1) * 37
 
   ctx.save()
   ctx.translate(ox, oy)
@@ -148,18 +158,18 @@ export function paintScenery(ctx: CanvasRenderingContext2D, layout: Layout, widt
   ctx.fillStyle = pond
   ctx.fillRect(x0, POND_ROW * T + T * 0.08, span, T * 0.92)
   for (let c = Math.floor(-ext); c < COLS + ext; c++) {
-    if (hash(c + 50) < 0.55) continue
-    lilyPad(ctx, (c + 0.2 + hash(c + 60) * 0.6) * T, (POND_ROW + 0.55 + hash(c + 70) * 0.25) * T, T * 0.2, hash(c + 80) * Math.PI * 2, hash(c + 90) > 0.7)
+    if (hash(c + 50 + seedShift) < 0.55) continue
+    lilyPad(ctx, (c + 0.2 + hash(c + 60 + seedShift) * 0.6) * T, (POND_ROW + 0.55 + hash(c + 70 + seedShift) * 0.25) * T, T * 0.2, hash(c + 80 + seedShift) * Math.PI * 2, hash(c + 90 + seedShift) > 0.7)
   }
 
   // Flowers on the banks.
   for (let i = 0; i < span / T * 2.2; i++) {
-    const row = hash(i + 2000) > 0.5 ? NEST_ROW : MEDIAN_ROW
-    const x = x0 + hash(i + 2100) * span
-    const y = (row + 0.25 + hash(i + 2200) * 0.55) * T
+    const row = hash(i + 2000 + seedShift) > 0.5 ? NEST_ROW : MEDIAN_ROW
+    const x = x0 + hash(i + 2100 + seedShift) * span
+    const y = (row + 0.25 + hash(i + 2200 + seedShift) * 0.55) * T
     // Keep nests clear on the far bank.
     if (row === NEST_ROW && Math.abs(((x / T) % 2 + 2) % 2 - 0.5) < 0.6) continue
-    flower(ctx, x, y, T * 0.07, ['#ffffff', '#ffe066', '#ff9fc4', '#b9a6ff'][i % 4] ?? '#ffffff')
+    flower(ctx, x, y, T * 0.07, ['#ffffff', '#ffe066', '#ff9fc4', '#b9a6ff'][(i + level) % 4] ?? '#ffffff')
   }
 
   ctx.restore()

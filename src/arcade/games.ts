@@ -104,10 +104,10 @@ export const GAMES: GameDefinition[] = [
         'Everything is multiplied by the level number.',
       ],
       controls: [
-        { keys: '← → ↑ ↓', touchKeys: 'SWIPE', action: 'Hop one square; keep holding to keep hopping. Tap to hop the way Mama faces. Ride logs and turtles across the river.', hold: true },
-        { keys: 'SPACE', touchKeys: 'FLAP', action: 'Hop two squares over whatever is in between — the dashed ring shows where. Recharges in under two seconds.' },
+        { keys: '← → ↑ ↓ / CLICK', touchKeys: 'SWIPE', action: 'Hop one square (click or drag on desktop); keep holding to keep hopping. Tap to hop the way Mama faces. Ride logs and turtles across the river.', hold: true },
+        { keys: 'SPACE / RIGHT-CLICK', touchKeys: 'FLAP', action: 'Hop two squares over whatever is in between — the dashed ring shows where (or click Mama). Recharges in under two seconds.' },
       ],
-      tip: 'Every duckling slows your hops and has nowhere safe to wait. Three is the steady line; five pays 25× if you can keep them.',
+      tip: 'Every duckling slows your hops and has nowhere safe to wait. Pause on the middle grass to read a wide gap — three is the steady line; five pays 25× if you can keep them.',
     },
     load: () => import('../games/waddle/index.ts'),
   },
