@@ -1101,3 +1101,11 @@ body,
 .overlay[data-settling] button {
   pointer-events: none;
 }
+
+/* Desktop screens sit further from the eye than a phone: scale the HUD up. */
+@media (min-width: 1200px) and (pointer: fine) {
+  .hud { padding: 24px 34px; }
+  .hud-label { font-size: 12px; }
+  .hud-value { font-size: 26px; }
+  .hud-score { font-size: 36px; }
+}
