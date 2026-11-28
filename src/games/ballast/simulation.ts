@@ -28,10 +28,13 @@ export const SHAFT_WIDTH = 100
 export const PLAYER_RADIUS = 3
 export const WALL_MARGIN = 6
 
+/** Gentle opening pull that ramps smoothly to full lateral gravity over OPENING_DEPTH. */
+export const BASE_LATERAL_GRAVITY = 66
 export const LATERAL_GRAVITY = 120
+export const OPENING_DEPTH = 500
 export const MAX_LATERAL_SPEED = 52
-export const BASE_SINK_SPEED = 26
-export const SINK_ACCELERATION = 0.34
+export const BASE_SINK_SPEED = 22
+export const SINK_ACCELERATION = 0.36
 export const MAX_SINK_SPEED = 58
 
 /** Two flips inside this window count as one, preserving the multiplier. */
@@ -42,28 +45,95 @@ export const MULTIPLIER_SOFT_CAP = 8
 export const PROXIMITY_BAND = 22
 
 export const OBSTACLE_SPACING = 54
+export const OPENING_EXTRA_SPACING = 12
+export const FIRST_OBSTACLE_DEPTH = 78
 export const MAX_SAME_WALL_RUN = 2
 
 /**
- * Teeth must reach past the centre line, or a player can simply sit in the
- * middle of the shaft and never touch anything — a risk-free ride that makes
- * every rule about proximity irrelevant. The upper bound is set by
- * reachability: the crossing it forces has to be coverable before the next one.
+ * Opening teeth start shorter so a beginner can feel the swing before being
+ * forced across the centre. Once past OPENING_DEPTH, teeth always reach past
+ * the centre line so sitting in the middle is never a risk-free ride.
  */
+export const EARLY_MIN_REACH = 40
 export const MIN_REACH = 54
 export const MAX_REACH = 60
 
+export const ARCH_UNLOCK_DEPTH = 220
+export const SHRINE_UNLOCK_DEPTH = 140
+export const SHRINE_PICKUP_RADIUS = 7.5
+export const SHRINE_BASE_BONUS = 150
+export const SHRINE_MULTIPLIER_BOOST = 0.65
+
+export type ObstacleKind = 'tooth' | 'arch'
+
 export interface Obstacle {
-  /** Depth in metres at the centre of the tooth. */
+  /** Depth in metres at the centre of the obstacle. */
   depth: number
   side: 'left' | 'right'
-  /** How far the tooth reaches into the shaft at its widest. */
+  /** How far the primary pier/tooth reaches into the shaft at its widest. */
   reach: number
   height: number
+  kind: ObstacleKind
+  /** For 'arch', how far the opposite-wall pier reaches into the shaft. */
+  oppositeReach?: number
 }
 
 /**
- * How far a tooth reaches into the shaft at a given depth.
+ * A hanging votive censer suspended off a stone spur's lower shoulder.
+ *
+ * Sitting just outside the masonry inside the earning band, it visually
+ * teaches "skim the stone" and rewards threading a tight line around a spur.
+ */
+export interface Shrine {
+  /** World x in shaft units (0..SHAFT_WIDTH). */
+  x: number
+  depth: number
+  /** Where its chain anchors on the overhanging spur. */
+  anchorX: number
+  anchorDepth: number
+  side: 'left' | 'right'
+  radius: number
+  claimed: boolean
+}
+
+export type DeathCause =
+  | 'wall_no_flip'
+  | 'wall_late_flip'
+  | 'tooth_into_stone'
+  | 'tooth_late_flip'
+  | 'rode_too_tight'
+  | 'arch_clipped'
+
+export interface DeathInfo {
+  x: number
+  depth: number
+  vx: number
+  pull: 'left' | 'right'
+  gravity: number
+  /** Where the bell's lateral momentum would have come to rest under braking. */
+  stoppingX: number
+  hitSide: 'left' | 'right'
+  hitKind: 'wall' | 'tooth' | 'arch'
+  cause: DeathCause
+  multiplierAtDeath: number
+}
+
+/** Lateral gravity ramps smoothly over the first OPENING_DEPTH metres. */
+export function lateralGravityAt(depth: number): number {
+  const t = clamp(depth / OPENING_DEPTH, 0, 1)
+  const smooth = t * t * (3 - 2 * t)
+  return BASE_LATERAL_GRAVITY + smooth * (LATERAL_GRAVITY - BASE_LATERAL_GRAVITY)
+}
+
+/** Conservative upper-bound sink speed at a given depth, used for reachability checks. */
+export function maxSinkSpeedAt(depth: number): number {
+  if (depth >= OPENING_DEPTH) return MAX_SINK_SPEED
+  const approxTime = depth / BASE_SINK_SPEED
+  return Math.min(MAX_SINK_SPEED, BASE_SINK_SPEED + approxTime * SINK_ACCELERATION + 4)
+}
+
+/**
+ * How far a pier of `maxReach` reaches into the shaft at a given depth.
  *
  * A tooth is a carved spur, not a box: it is full width across its middle and
  * sweeps back to the wall at both ends, further and more gently above than
@@ -71,15 +141,37 @@ export interface Obstacle {
  * *is* the hitbox — a shoulder that looks clippable is clippable, and threading
  * one close is a real skill rather than a cosmetic near-miss.
  */
-export function reachAt(obstacle: Obstacle, depth: number): number {
+export function reachAtValue(
+  obstacle: Pick<Obstacle, 'depth' | 'height'>,
+  depth: number,
+  maxReach: number,
+): number {
   const t = (depth - obstacle.depth) / obstacle.height
   const a = Math.abs(t)
   if (a >= 1) return 0
   const shoulder = t < 0 ? SHOULDER_ABOVE : SHOULDER_BELOW
-  if (a <= shoulder) return obstacle.reach
+  if (a <= shoulder) return maxReach
   const k = (a - shoulder) / (1 - shoulder)
   // Smoothstep, so there is no crease where the shoulder begins.
-  return obstacle.reach * (1 - k * k * (3 - 2 * k))
+  return maxReach * (1 - k * k * (3 - 2 * k))
+}
+
+export function reachAt(obstacle: Pick<Obstacle, 'depth' | 'height' | 'reach'>, depth: number): number {
+  return reachAtValue(obstacle, depth, obstacle.reach)
+}
+
+/** Open lateral channel [left, right] at an obstacle's widest point. */
+export function obstacleChannel(obstacle: Obstacle): { left: number; right: number } {
+  if (obstacle.side === 'left') {
+    return {
+      left: obstacle.reach,
+      right: SHAFT_WIDTH - (obstacle.oppositeReach ?? 0),
+    }
+  }
+  return {
+    left: obstacle.oppositeReach ?? 0,
+    right: SHAFT_WIDTH - obstacle.reach,
+  }
 }
 
 /**
@@ -94,6 +186,11 @@ export interface BallastInput {
   flip: boolean
 }
 
+export interface CreateStateOptions {
+  /** Hold at the surface until the player's first tap/press. Defaults to true. */
+  holding?: boolean
+}
+
 export interface BallastState {
   /** Lateral position across the shaft, 0..SHAFT_WIDTH. */
   x: number
@@ -103,6 +200,8 @@ export interface BallastState {
   sinkSpeed: number
   /** Which wall gravity currently pulls toward. */
   pull: 'left' | 'right'
+  /** Suspended at the surface until the player's first tap/press. */
+  holding: boolean
   multiplier: number
   score: number
   bestMultiplier: number
@@ -110,82 +209,254 @@ export interface BallastState {
   bestMultiplierDepth: number
   flips: number
   doubleFlips: number
+  shrinesClaimed: number
   /** Time since the previous flip, for the double-flip grace window. */
   sinceFlip: number
   /** Multiplier carried through the grace window, restored on a double flip. */
   pendingMultiplier: number
   obstacles: Obstacle[]
+  shrines: Shrine[]
   generatedTo: number
   lastSide: 'left' | 'right'
   sameSideRun: number
+  sinceArch: number
+  sinceShrine: number
   alive: boolean
+  death: DeathInfo | undefined
   elapsed: number
 }
 
-export function createState(rng: Rng): BallastState {
+export function createState(rng: Rng, options: CreateStateOptions = {}): BallastState {
   const state: BallastState = {
     x: SHAFT_WIDTH / 2,
     vx: 0,
     depth: 0,
     sinkSpeed: BASE_SINK_SPEED,
     pull: 'right',
+    holding: options.holding ?? true,
     multiplier: 1,
     score: 0,
     bestMultiplier: 1,
     bestMultiplierDepth: 0,
     flips: 0,
     doubleFlips: 0,
+    shrinesClaimed: 0,
     sinceFlip: Number.POSITIVE_INFINITY,
     pendingMultiplier: 1,
     obstacles: [],
+    shrines: [],
     generatedTo: 0,
     lastSide: 'left',
     sameSideRun: 0,
+    sinceArch: 0,
+    sinceShrine: 0,
     alive: true,
+    death: undefined,
     elapsed: 0,
   }
   generateTo(state, 400, rng)
+  // Aim the initial pull away from the very first tooth so release feels fair
+  // and readable rather than immediately steering into stone.
+  const first = state.obstacles[0]
+  if (first) state.pull = first.side === 'left' ? 'right' : 'left'
   return state
 }
 
 /**
- * Generate teeth ahead of the player.
+ * Generate teeth, pointed arches, and votive shrines ahead of the player.
  *
- * Obstacles alternate walls and no wall may run clear for long, which stops a
- * stretch of open masonry becoming a risk-free multiplier farm.
+ * Opening obstacles are shorter and spaced wider so a beginner gets a fair
+ * runway. Deeper down, teeth always reach past the centre, pointed arches
+ * punctuate the descent with narrow gates, and votive shrines reward swinging
+ * deep into the earning ribbon along the open wall.
  */
 export function generateTo(state: BallastState, depth: number, rng: Rng): void {
   while (state.generatedTo < depth) {
-    const next = state.generatedTo + OBSTACLE_SPACING + rng.range(-3, 12)
+    const isFirst = state.obstacles.length === 0
+    const openingT = clamp(state.generatedTo / OPENING_DEPTH, 0, 1)
+    const spacing = OBSTACLE_SPACING + OPENING_EXTRA_SPACING * (1 - openingT)
+    const next = isFirst
+      ? FIRST_OBSTACLE_DEPTH + rng.range(0, 8)
+      : state.generatedTo + spacing + rng.range(-2, 10)
 
-    let side: 'left' | 'right'
-    if (state.sameSideRun >= MAX_SAME_WALL_RUN) {
-      side = state.lastSide === 'left' ? 'right' : 'left'
+    const prev = state.obstacles[state.obstacles.length - 1]
+    const depthOpening = clamp(next / OPENING_DEPTH, 0, 1)
+
+    // Decide whether this formation is a pointed arch gate. Never place two
+    // arches consecutively or before the transept unlocks.
+    const wantArch = next >= ARCH_UNLOCK_DEPTH
+      && prev?.kind !== 'arch'
+      && state.sinceArch >= 3
+      && rng.chance(state.sinceArch >= 5 ? 0.65 : 0.32)
+
+    let obstacle: Obstacle
+    if (wantArch) {
+      obstacle = buildArch(next, prev, state.lastSide, state.sameSideRun, rng)
+      state.sinceArch = 0
+      state.sameSideRun = obstacle.side === state.lastSide ? state.sameSideRun + 1 : 1
+      state.lastSide = obstacle.side
     } else {
-      side = rng.chance(0.5) ? 'left' : 'right'
+      let side: 'left' | 'right'
+      if (state.sameSideRun >= MAX_SAME_WALL_RUN) {
+        side = state.lastSide === 'left' ? 'right' : 'left'
+      } else {
+        side = rng.chance(0.5) ? 'left' : 'right'
+      }
+      state.sameSideRun = side === state.lastSide ? state.sameSideRun + 1 : 1
+      state.lastSide = side
+      state.sinceArch += 1
+
+      let reach: number
+      if (next < OPENING_DEPTH) {
+        // Starts at 40 on the very first tooth so beginners have a gentle
+        // runway, crosses the centre line around ~220m so centre-sitting is
+        // never a free ride, and reaches full MIN_REACH (54) by 500m.
+        const curve = Math.pow(depthOpening, 0.65)
+        const base = EARLY_MIN_REACH + curve * (MIN_REACH - EARLY_MIN_REACH)
+        reach = clamp(base + rng.range(-1.2, 1.2), EARLY_MIN_REACH, MIN_REACH)
+      } else {
+        const deepDifficulty = clamp((next - OPENING_DEPTH) / 2400, 0, 1)
+        const base = MIN_REACH + deepDifficulty * (MAX_REACH - MIN_REACH)
+        reach = clamp(base + rng.range(-2, 2), MIN_REACH, MAX_REACH)
+      }
+
+      obstacle = {
+        depth: next,
+        side,
+        reach,
+        height: 15 + rng.range(0, 7),
+        kind: 'tooth',
+      }
     }
-    state.sameSideRun = side === state.lastSide ? state.sameSideRun + 1 : 1
-    state.lastSide = side
 
-    // Teeth reach past the centre so the shaft is a genuine slalom, but never
-    // so far that the gap on the far side is unreachable before the next tooth.
-    const difficulty = clamp(next / 3000, 0, 1)
-    const reach = MIN_REACH + difficulty * (MAX_REACH - MIN_REACH) + rng.range(-2, 2)
+    // Enforce mathematical reachability from the previous obstacle with
+    // headroom for human reaction time.
+    if (prev) ensureReachable(prev, obstacle)
 
-    state.obstacles.push({
-      depth: next,
-      side,
-      reach: clamp(reach, MIN_REACH, MAX_REACH),
-      height: 15 + rng.range(0, 7),
-    })
-    state.generatedTo = next
+    state.obstacles.push(obstacle)
+    state.generatedTo = obstacle.depth
+
+    // Offer an optional hanging votive censer suspended off the tip/haunch of a
+    // spur, pulling skilled players into the tight earning line around stone.
+    state.sinceShrine += 1
+    if (
+      obstacle.kind === 'tooth'
+      && obstacle.depth >= SHRINE_UNLOCK_DEPTH
+      && state.sinceShrine >= 2
+      && rng.chance(state.sinceShrine >= 4 ? 0.78 : 0.48)
+    ) {
+      const tipOffset = 8.5
+      const censerX = obstacle.side === 'left'
+        ? obstacle.reach + tipOffset
+        : SHAFT_WIDTH - obstacle.reach - tipOffset
+      const anchorX = obstacle.side === 'left'
+        ? obstacle.reach - 2
+        : SHAFT_WIDTH - obstacle.reach + 2
+      if (censerX > PLAYER_RADIUS + 6 && censerX < SHAFT_WIDTH - PLAYER_RADIUS - 6) {
+        state.shrines.push({
+          x: censerX,
+          depth: obstacle.depth + obstacle.height * 0.45,
+          anchorX,
+          anchorDepth: obstacle.depth + obstacle.height * 0.15,
+          side: obstacle.side,
+          radius: SHRINE_PICKUP_RADIUS,
+          claimed: false,
+        })
+        state.sinceShrine = 0
+      }
+    }
   }
 }
 
+function buildArch(
+  depth: number,
+  prev: Obstacle | undefined,
+  lastSide: 'left' | 'right',
+  sameSideRun: number,
+  rng: Rng,
+): Obstacle {
+  const deepT = clamp((depth - ARCH_UNLOCK_DEPTH) / 2200, 0, 1)
+  const gapWidth = clamp(38 - deepT * 9 + rng.range(-1, 1.5), 28, 39)
+
+  // Offset the passage so the longer pier alternates away from any same-wall
+  // run and asks for an active line rather than sitting dead centre.
+  const forceSwitch = sameSideRun >= MAX_SAME_WALL_RUN
+  const biasDir = forceSwitch
+    ? (lastSide === 'left' ? -1 : 1)
+    : ((prev ? prev.side : lastSide) === 'left' ? 1 : -1)
+  // Remember: if gapCenter > 50, leftReach > rightReach (side = 'left').
+  // If gapCenter < 50, rightReach > leftReach (side = 'right').
+  let gapCenter = 50 + biasDir * rng.range(7, 14)
+
+  // Clamp the arch passage within comfortable reach of the previous opening.
+  if (prev) {
+    const prevChan = obstacleChannel(prev)
+    const prevMid = (prevChan.left + prevChan.right) / 2
+    const g = lateralGravityAt(prev.depth)
+    const dt = (depth - prev.depth) / maxSinkSpeedAt(depth)
+    const maxShift = 0.5 * g * dt * dt * 0.55
+    gapCenter = clamp(gapCenter, prevMid - maxShift, prevMid + maxShift)
+  }
+
+  const minCenter = gapWidth / 2 + 12
+  gapCenter = clamp(gapCenter, minCenter, SHAFT_WIDTH - minCenter)
+  // If we must switch the dominant side, guarantee gapCenter stays on the needed side of 50.
+  if (forceSwitch) {
+    if (lastSide === 'left') gapCenter = Math.min(gapCenter, 46)
+    else gapCenter = Math.max(gapCenter, 54)
+  }
+  const leftReach = gapCenter - gapWidth / 2
+  const rightReach = SHAFT_WIDTH - (gapCenter + gapWidth / 2)
+
+  const side: 'left' | 'right' = leftReach >= rightReach ? 'left' : 'right'
+  return {
+    depth,
+    side,
+    reach: Math.max(leftReach, rightReach),
+    oppositeReach: Math.min(leftReach, rightReach),
+    height: 14 + rng.range(0, 4),
+    kind: 'arch',
+  }
+}
+
+/**
+ * Guarantee the lateral crossing from `prev` to `curr` is coverable from rest
+ * under `lateralGravityAt(prev.depth)` and `maxSinkSpeedAt(curr.depth)`.
+ */
+function ensureReachable(prev: Obstacle, curr: Obstacle): void {
+  const prevChan = obstacleChannel(prev)
+  const currChan = obstacleChannel(curr)
+  const g = lateralGravityAt(prev.depth)
+  const maxSink = maxSinkSpeedAt(curr.depth)
+  const timeAvailable = Math.max(0.1, (curr.depth - prev.depth) / maxSink)
+  // Leave a 25% margin above rest-to-rest physics so the gap stays fair.
+  const reachable = 0.5 * g * timeAvailable * timeAvailable * 0.75
+
+  // Moving right: worst case leaving prev's right edge, entering curr's left edge.
+  const shiftRight = (currChan.left + PLAYER_RADIUS) - (prevChan.right - PLAYER_RADIUS)
+  // Moving left: worst case leaving prev's left edge, entering curr's right edge.
+  const shiftLeft = (prevChan.left + PLAYER_RADIUS) - (currChan.right - PLAYER_RADIUS)
+  const required = Math.max(shiftRight, shiftLeft)
+
+  if (required > reachable) {
+    // Push the obstacle slightly deeper so the crossing always has time.
+    const neededTime = Math.sqrt((2 * (required / 0.75)) / g)
+    curr.depth = Math.max(curr.depth, prev.depth + neededTime * maxSink + 2)
+  }
+}
+
+export interface ShrineClaimEvent {
+  x: number
+  depth: number
+  bonus: number
+}
+
 export interface BallastEvents {
+  released?: boolean
   flipped?: boolean
   doubleFlip?: boolean
   multiplierBroke?: number
+  shrineClaimed?: ShrineClaimEvent
   died?: boolean
   passed?: number
 }
@@ -199,10 +470,16 @@ export function step(
   const events: BallastEvents = {}
   if (!state.alive) return events
 
+  if (state.holding) {
+    if (!input.flip) return events
+    state.holding = false
+    events.released = true
+  } else if (input.flip) {
+    applyFlip(state, events)
+  }
+
   state.elapsed += dt
   state.sinceFlip += dt
-
-  if (input.flip) applyFlip(state, events)
 
   // Resolve a pending multiplier once the grace window closes.
   if (state.sinceFlip > DOUBLE_FLIP_WINDOW && state.pendingMultiplier > 1) {
@@ -216,8 +493,9 @@ export function step(
 
   // Lateral gravity accelerates; it never teleports, which is what makes a late
   // flip fatal and an early one wasteful.
+  const gravity = lateralGravityAt(state.depth)
   const direction = state.pull === 'right' ? 1 : -1
-  state.vx += direction * LATERAL_GRAVITY * dt
+  state.vx += direction * gravity * dt
   state.vx = clamp(state.vx, -MAX_LATERAL_SPEED, MAX_LATERAL_SPEED)
   state.x += state.vx * dt
 
@@ -227,25 +505,119 @@ export function step(
 
   generateTo(state, state.depth + 600, rng)
 
-  const distance = distanceToStone(state)
-  accrueScore(state, distance, state.depth - previousDepth)
+  const contact = measureStone(state)
+  accrueScore(state, contact.distance, state.depth - previousDepth)
+  checkShrines(state, events)
 
-  if (distance <= 0) {
+  if (contact.distance <= 0) {
     state.alive = false
     if (state.multiplier > state.bestMultiplier) {
       state.bestMultiplier = state.multiplier
       state.bestMultiplierDepth = state.depth
     }
+    state.death = diagnoseDeath(state, contact.hitSide, contact.hitKind, gravity)
     events.died = true
   }
 
-  // Drop obstacles that are well above the player. The bound is generous
-  // because the renderer still draws teeth some way above the bell.
+  // Drop obstacles and shrines that are well above the player. The bound is
+  // generous because the renderer still draws features some way above the bell.
   if (state.obstacles.length > 64) {
     state.obstacles = state.obstacles.filter((o) => o.depth > state.depth - 220)
   }
+  if (state.shrines.length > 32) {
+    state.shrines = state.shrines.filter((s) => s.depth > state.depth - 220)
+  }
 
   return events
+}
+
+function checkShrines(state: BallastState, events: BallastEvents): void {
+  for (const shrine of state.shrines) {
+    if (shrine.claimed) continue
+    const dx = state.x - shrine.x
+    const dd = state.depth - shrine.depth
+    if (dx * dx + dd * dd <= shrine.radius * shrine.radius) {
+      shrine.claimed = true
+      state.shrinesClaimed += 1
+      state.multiplier += SHRINE_MULTIPLIER_BOOST
+      const bonus = Math.round(SHRINE_BASE_BONUS * effectiveMultiplier(state))
+      state.score += bonus
+      events.shrineClaimed = {
+        x: shrine.x,
+        depth: shrine.depth,
+        bonus,
+      }
+    }
+  }
+}
+
+function diagnoseDeath(
+  state: BallastState,
+  hitSide: 'left' | 'right',
+  hitKind: 'wall' | 'tooth' | 'arch',
+  gravity: number,
+): DeathInfo {
+  const stoppingX = clamp(
+    state.x + Math.sign(state.vx) * (state.vx * state.vx) / (2 * gravity),
+    -24,
+    SHAFT_WIDTH + 24,
+  )
+  const flippedAway = (hitSide === 'left' && state.pull === 'right')
+    || (hitSide === 'right' && state.pull === 'left')
+  const mult = effectiveMultiplier(state)
+
+  let cause: DeathCause
+  if (hitKind === 'arch') {
+    cause = 'arch_clipped'
+  } else if (mult >= 2.2 && Math.abs(state.vx) < 22) {
+    cause = 'rode_too_tight'
+  } else if (flippedAway) {
+    cause = hitKind === 'wall' ? 'wall_late_flip' : 'tooth_late_flip'
+  } else {
+    cause = hitKind === 'wall' ? 'wall_no_flip' : 'tooth_into_stone'
+  }
+
+  return {
+    x: state.x,
+    depth: state.depth,
+    vx: state.vx,
+    pull: state.pull,
+    gravity,
+    stoppingX,
+    hitSide,
+    hitKind,
+    cause,
+    multiplierAtDeath: mult,
+  }
+}
+
+/** Specific, actionable end-of-run sentence naming what happened and what to try next. */
+export function summaryFor(state: BallastState): string {
+  const depth = Math.floor(state.depth)
+  const best = `Best hold x${state.bestMultiplier.toFixed(1)}`
+  const shrineSuffix = state.shrinesClaimed > 0
+    ? `, ${state.shrinesClaimed} ${state.shrinesClaimed === 1 ? 'shrine' : 'shrines'}`
+    : ''
+  const tail = `${best}${shrineSuffix}.`
+
+  const death = state.death
+  if (!death) {
+    return `${depth}m descended — ${tail}`
+  }
+  switch (death.cause) {
+    case 'wall_no_flip':
+      return `Pulled into the ${death.hitSide} wall at ${depth}m — flip earlier before sideways speed builds. ${tail}`
+    case 'wall_late_flip':
+      return `Flipped too late for the ${death.hitSide} wall at ${depth}m — gravity needs room to brake your drift. ${tail}`
+    case 'tooth_late_flip':
+      return `Flipped too late to clear the spur at ${depth}m — flip a beat sooner to reverse your arc. ${tail}`
+    case 'tooth_into_stone':
+      return `Drifted into the spur at ${depth}m — flip early when stone rises ahead. ${tail}`
+    case 'rode_too_tight':
+      return `Rode too tight on a x${death.multiplierAtDeath.toFixed(1)} line at ${depth}m — bank the hold a beat earlier. ${tail}`
+    case 'arch_clipped':
+      return `Clipped the arch pier at ${depth}m — line up the gap before entering the gate. ${tail}`
+  }
 }
 
 function applyFlip(state: BallastState, events: BallastEvents): void {
@@ -297,29 +669,79 @@ export function effectiveMultiplier(state: BallastState): number {
   return MULTIPLIER_SOFT_CAP + Math.sqrt(state.multiplier - MULTIPLIER_SOFT_CAP) * 2
 }
 
-/**
- * Distance from the player's edge to the nearest stone, counting both the
- * shaft walls and any tooth the player is currently level with. Zero or less
- * means contact.
- */
-export function distanceToStone(state: BallastState): number {
-  let leftStone = 0
-  let rightStone = SHAFT_WIDTH
-
-  for (const obstacle of state.obstacles) {
-    const reach = reachAt(obstacle, state.depth)
-    if (reach <= 0) continue
-    if (obstacle.side === 'left') leftStone = Math.max(leftStone, reach)
-    else rightStone = Math.min(rightStone, SHAFT_WIDTH - reach)
-  }
-
-  return Math.min(state.x - PLAYER_RADIUS - leftStone, rightStone - (state.x + PLAYER_RADIUS))
+interface StoneContact {
+  distance: number
+  hitSide: 'left' | 'right'
+  hitKind: 'wall' | 'tooth' | 'arch'
 }
 
-/** The teeth the renderer should draw for the visible window. */
+function measureStone(state: BallastState): StoneContact {
+  let leftStone = 0
+  let leftKind: 'wall' | 'tooth' | 'arch' = 'wall'
+  let rightStone = SHAFT_WIDTH
+  let rightKind: 'wall' | 'tooth' | 'arch' = 'wall'
+
+  for (const obstacle of state.obstacles) {
+    const primary = reachAt(obstacle, state.depth)
+    if (primary > 0) {
+      if (obstacle.side === 'left') {
+        if (primary > leftStone) {
+          leftStone = primary
+          leftKind = obstacle.kind
+        }
+      } else {
+        const edge = SHAFT_WIDTH - primary
+        if (edge < rightStone) {
+          rightStone = edge
+          rightKind = obstacle.kind
+        }
+      }
+    }
+    if (obstacle.oppositeReach) {
+      const secondary = reachAtValue(obstacle, state.depth, obstacle.oppositeReach)
+      if (secondary > 0) {
+        if (obstacle.side === 'left') {
+          const edge = SHAFT_WIDTH - secondary
+          if (edge < rightStone) {
+            rightStone = edge
+            rightKind = obstacle.kind
+          }
+        } else if (secondary > leftStone) {
+          leftStone = secondary
+          leftKind = obstacle.kind
+        }
+      }
+    }
+  }
+
+  const distLeft = state.x - PLAYER_RADIUS - leftStone
+  const distRight = rightStone - (state.x + PLAYER_RADIUS)
+  if (distLeft <= distRight) {
+    return { distance: distLeft, hitSide: 'left', hitKind: leftKind }
+  }
+  return { distance: distRight, hitSide: 'right', hitKind: rightKind }
+}
+
+/**
+ * Distance from the player's edge to the nearest stone, counting both the
+ * shaft walls and any tooth or arch pier the player is currently level with.
+ * Zero or less means contact.
+ */
+export function distanceToStone(state: BallastState): number {
+  return measureStone(state).distance
+}
+
+/** The obstacles the renderer should draw for the visible window. */
 export function visibleObstacles(state: BallastState, ahead = 420, behind = 90): Obstacle[] {
   return state.obstacles.filter(
     (o) => o.depth > state.depth - behind && o.depth < state.depth + ahead,
+  )
+}
+
+/** The votive shrines the renderer should draw for the visible window. */
+export function visibleShrines(state: BallastState, ahead = 420, behind = 90): Shrine[] {
+  return state.shrines.filter(
+    (s) => s.depth > state.depth - behind && s.depth < state.depth + ahead,
   )
 }
 

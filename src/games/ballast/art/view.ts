@@ -1,6 +1,12 @@
 import type { Rng } from '../../../lib/prng.ts'
 import { clamp } from '../../../lib/math.ts'
-import { PROXIMITY_BAND, distanceToStone, type BallastState } from '../simulation.ts'
+import {
+  DOUBLE_FLIP_WINDOW,
+  MULTIPLIER_SOFT_CAP,
+  PROXIMITY_BAND,
+  distanceToStone,
+  type BallastState,
+} from '../simulation.ts'
 
 /**
  * Everything the renderer animates that the simulation does not own.
@@ -16,9 +22,10 @@ import { PROXIMITY_BAND, distanceToStone, type BallastState } from '../simulatio
 
 const TRAIL_SAMPLES = 44
 const TRAIL_INTERVAL = 0.016
-const BUBBLE_COUNT = 90
-const MOTE_COUNT = 120
+const BUBBLE_COUNT = 72
+const MOTE_COUNT = 90
 const SPARK_COUNT = 90
+const CALLOUT_COUNT = 4
 
 export interface TrailSample {
   /** Lateral position in shaft units. */
@@ -61,19 +68,38 @@ export interface Spark {
   warmth: number
 }
 
+export interface Callout {
+  text: string
+  x: number
+  depth: number
+  life: number
+  maxLife: number
+  warm: boolean
+}
+
 export interface BallastView {
   time: number
   /** Bell roll in radians, easing toward the pull direction. */
   bank: number
   bankVelocity: number
+  /** Smoothed -1..+1 indicator for pull direction. */
+  pullDir: number
+  /** 1 while waiting at the surface, fades smoothly to 0 after release. */
+  holdFade: number
   /** Smoothed 0..1 proximity to stone; drives every earning cue. */
   earn: number
   /** Smoothed 0..1 multiplier heat; drives colour temperature. */
   heat: number
+  /** 1 → 0 over DOUBLE_FLIP_WINDOW while a flipped multiplier can still be saved. */
+  doubleGrace: number
+  /** Effective value of the pending multiplier shown on the ghost arc. */
+  pendingEffective: number
   /** 1 → 0 after a flip. */
   flipPulse: number
   /** 1 → 0 after a successful double flip. */
   doublePulse: number
+  /** 1 → 0 after claiming a votive censer. */
+  shrinePulse: number
   /** 1 → 0 after a depth milestone; drives the bell toll bloom. */
   tollPulse: number
   lanternFlicker: number
@@ -86,8 +112,11 @@ export interface BallastView {
   sparks: Spark[]
   sparkCursor: number
   sinceSpark: number
+  callouts: Callout[]
+  calloutCursor: number
   lastFlips: number
   lastDoubleFlips: number
+  lastShrines: number
   lastMilestone: number
   /** Frozen at the moment of death so the end frame stops moving. */
   dead: boolean
@@ -100,10 +129,15 @@ export function createView(rng: Rng): BallastView {
     time: 0,
     bank: 0,
     bankVelocity: 0,
+    pullDir: 1,
+    holdFade: 1,
     earn: 0,
     heat: 0,
+    doubleGrace: 0,
+    pendingEffective: 1,
     flipPulse: 0,
     doublePulse: 0,
+    shrinePulse: 0,
     tollPulse: 0,
     lanternFlicker: 1,
     trail: Array.from({ length: TRAIL_SAMPLES }, () => ({ x: 50, depth: 0, heat: 0 })),
@@ -121,13 +155,41 @@ export function createView(rng: Rng): BallastView {
     })),
     sparkCursor: 0,
     sinceSpark: 0,
+    callouts: Array.from({ length: CALLOUT_COUNT }, () => ({
+      text: '', x: 50, depth: 0, life: 0, maxLife: 0.9, warm: true,
+    })),
+    calloutCursor: 0,
     lastFlips: 0,
     lastDoubleFlips: 0,
+    lastShrines: 0,
     lastMilestone: 0,
     dead: false,
     deathTime: 0,
     rng,
   }
+}
+
+export function pushCallout(
+  view: BallastView,
+  text: string,
+  x: number,
+  depth: number,
+  warm = true,
+): void {
+  const slot = view.callouts[view.calloutCursor]
+  view.calloutCursor = (view.calloutCursor + 1) % view.callouts.length
+  if (!slot) return
+  slot.text = text
+  slot.x = x
+  slot.depth = depth
+  slot.life = 0.85
+  slot.maxLife = 0.85
+  slot.warm = warm
+}
+
+function effectiveOf(raw: number): number {
+  if (raw <= MULTIPLIER_SOFT_CAP) return raw
+  return MULTIPLIER_SOFT_CAP + Math.sqrt(raw - MULTIPLIER_SOFT_CAP) * 2
 }
 
 /** Lazily seed a particle the first time it is used, then recycle forever. */
@@ -158,22 +220,49 @@ export function updateView(
 ): void {
   view.time += dt
 
+  const pullTarget = state.pull === 'right' ? 1 : -1
+  if (view.time <= dt * 1.5) {
+    view.pullDir = pullTarget
+  } else {
+    view.pullDir += (pullTarget - view.pullDir) * Math.min(1, dt * 18)
+  }
+
+  if (state.holding) {
+    view.holdFade = 1
+  } else {
+    view.holdFade = Math.max(0, view.holdFade - dt * 3.8)
+  }
+
   // --- Cues driven by simulation state, smoothed so nothing snaps ------------
   const distance = distanceToStone(state)
-  const proximity = state.alive ? clamp(1 - distance / PROXIMITY_BAND, 0, 1) : 0
+  const proximity = state.alive && !state.holding
+    ? clamp(1 - distance / PROXIMITY_BAND, 0, 1)
+    : 0
   view.earn += (proximity - view.earn) * Math.min(1, dt * 9)
   const heatTarget = clamp((state.multiplier - 1) / 9, 0, 1)
   view.heat += (heatTarget - view.heat) * Math.min(1, dt * 5)
+
+  // Double-flip grace telegraph: 1 → 0 while pendingMultiplier can be saved.
+  if (state.alive && state.pendingMultiplier > 1.05 && state.sinceFlip <= DOUBLE_FLIP_WINDOW) {
+    view.doubleGrace = clamp(1 - state.sinceFlip / DOUBLE_FLIP_WINDOW, 0, 1)
+    view.pendingEffective = effectiveOf(state.pendingMultiplier)
+  } else {
+    view.doubleGrace = 0
+  }
 
   if (state.flips !== view.lastFlips) {
     view.lastFlips = state.flips
     view.flipPulse = 1
     // A flip throws the bell over; the spring below carries the follow-through.
-    view.bankVelocity += state.pull === 'right' ? 9 : -9
+    view.bankVelocity += state.pull === 'right' ? 11 : -11
   }
   if (state.doubleFlips !== view.lastDoubleFlips) {
     view.lastDoubleFlips = state.doubleFlips
     view.doublePulse = 1
+  }
+  if (state.shrinesClaimed !== view.lastShrines) {
+    view.lastShrines = state.shrinesClaimed
+    view.shrinePulse = 1
   }
   const milestone = Math.floor(state.depth / 100)
   if (milestone !== view.lastMilestone) {
@@ -186,25 +275,26 @@ export function updateView(
   }
 
   view.flipPulse = Math.max(0, view.flipPulse - dt * 3.4)
-  view.doublePulse = Math.max(0, view.doublePulse - dt * 2.2)
+  view.doublePulse = Math.max(0, view.doublePulse - dt * 2.1)
+  view.shrinePulse = Math.max(0, view.shrinePulse - dt * 2.0)
   view.tollPulse = Math.max(0, view.tollPulse - dt * 0.7)
 
   // --- The bell rolls into the pull, and overshoots ---------------------------
-  // A critically underdamped spring: the flip reads as weight rather than a
-  // snap, which is the whole point of the 120 ms rotation in the brief.
-  const target = (state.pull === 'right' ? 1 : -1) * (0.34 + Math.abs(state.vx) * 0.004)
-  view.bankVelocity += (target - view.bank) * 150 * dt
+  const target = state.holding
+    ? pullTarget * 0.24 + Math.sin(view.time * 2.2) * 0.05
+    : pullTarget * (0.42 + Math.abs(state.vx) * 0.005)
+  view.bankVelocity += (target - view.bank) * 165 * dt
   view.bankVelocity *= Math.exp(-7.5 * dt)
   view.bank += view.bankVelocity * dt
 
   // Lantern flicker: a slow wander plus a rare guttering dip.
-  const flickerTarget = 0.86 + Math.sin(view.time * 3.1) * 0.05 + Math.sin(view.time * 11.3) * 0.03
-    + (view.rng.chance(dt * 0.6) ? -0.28 : 0)
+  const flickerTarget = 0.88 + Math.sin(view.time * 3.1) * 0.05 + Math.sin(view.time * 11.3) * 0.03
+    + (view.rng.chance(dt * 0.6) ? -0.24 : 0)
   view.lanternFlicker += (flickerTarget - view.lanternFlicker) * Math.min(1, dt * 12)
 
   // --- The wake ---------------------------------------------------------------
   view.sinceTrail += dt
-  if (state.alive && view.sinceTrail >= TRAIL_INTERVAL) {
+  if (state.alive && !state.holding && view.sinceTrail >= TRAIL_INTERVAL) {
     view.sinceTrail = 0
     const sample = view.trail[view.trailCursor]
     if (sample) {
@@ -219,7 +309,7 @@ export function updateView(
   // --- Silt and bubbles rise, and their speed is the only sink-rate cue -------
   // On contact the water goes instantly still, which is the loudest thing the
   // frame can do without a flash.
-  const rise = state.alive ? state.sinkSpeed * 2.6 : 0
+  const rise = !state.alive ? 0 : state.holding ? state.sinkSpeed * 0.42 : state.sinkSpeed * 2.6
   for (const bubble of view.bubbles) {
     if (bubble.radius === 0) seedBubble(bubble, view.rng, width, height, false)
     bubble.y -= rise * bubble.layer * dt
@@ -236,7 +326,7 @@ export function updateView(
   // --- Sparks struck off the masonry while earning ----------------------------
   view.sinceSpark += dt
   const rate = view.earn * view.earn * 0.014
-  if (state.alive && view.earn > 0.12 && view.sinceSpark > rate) {
+  if (state.alive && !state.holding && view.earn > 0.12 && view.sinceSpark > rate) {
     view.sinceSpark = 0
     const spark = view.sparks[view.sparkCursor]
     view.sparkCursor = (view.sparkCursor + 1) % view.sparks.length
@@ -259,6 +349,12 @@ export function updateView(
     spark.depth += spark.vd * dt
     spark.vx *= Math.exp(-2.4 * dt)
     spark.vd *= Math.exp(-1.4 * dt)
+  }
+
+  for (const callout of view.callouts) {
+    if (callout.life <= 0) continue
+    callout.life = Math.max(0, callout.life - dt)
+    callout.depth -= dt * 14
   }
 }
 

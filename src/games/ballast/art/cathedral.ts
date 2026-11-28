@@ -1,7 +1,14 @@
 import type { Rng } from '../../../lib/prng.ts'
 import { clamp } from '../../../lib/math.ts'
-import { SHAFT_WIDTH, SHOULDER_ABOVE, SHOULDER_BELOW, reachAt, type Obstacle } from '../simulation.ts'
-import { css, shade, GLASS_HUES, EMBER, type Rgb } from './palette.ts'
+import {
+  SHAFT_WIDTH,
+  SHOULDER_ABOVE,
+  SHOULDER_BELOW,
+  reachAtValue,
+  type Obstacle,
+  type Shrine,
+} from '../simulation.ts'
+import { css, shade, GLASS_HUES, EMBER, LANTERN_HOT, type Rgb } from './palette.ts'
 import { hash2, hash3 } from '../../../lib/noise.ts'
 import { sx, sy, depthAt, type Frame } from './frame.ts'
 
@@ -21,9 +28,9 @@ const COURSE = 5
 /** The stone texture tile, in shaft units. Both axes wrap. */
 const TILE_UNITS_W = 64
 const TILE_UNITS_H = COURSE * 12
-/** Texture resolution. Generated once and blitted, never re-rasterised. */
-const TILE_PX_W = 384
-const TILE_PX_H = 432
+/** Texture resolution sized for 3x phone displays. Baked once and blitted. */
+const TILE_PX_W = 576
+const TILE_PX_H = 648
 
 /** Arcade bays repeat on this pitch, in metres of depth. */
 const BAY_PITCH = 46
@@ -42,8 +49,9 @@ export interface BayAtlas {
   height: number
 }
 
-const BAY_PX_W = 128
-const BAY_PX_H = 340
+const BAY_PX_W = 192
+const BAY_PX_H = 510
+const BAY_SCALE = BAY_PX_W / 128
 
 /**
  * Bake every bay interior once.
@@ -111,7 +119,7 @@ function bakeGlass(rng: Rng, base: Rgb, accent: Rgb): HTMLCanvasElement {
 
   // Lead cames, then the mullions that make it gothic rather than a grid.
   ctx.strokeStyle = 'rgba(6,10,14,0.55)'
-  ctx.lineWidth = 1.5
+  ctx.lineWidth = 1.5 * BAY_SCALE
   ctx.beginPath()
   for (let cx = 1; cx < cols; cx++) {
     ctx.moveTo(cx * cellW, 0)
@@ -124,13 +132,13 @@ function bakeGlass(rng: Rng, base: Rgb, accent: Rgb): HTMLCanvasElement {
   ctx.stroke()
 
   ctx.strokeStyle = 'rgba(4,7,10,0.96)'
-  ctx.lineWidth = 6
+  ctx.lineWidth = 6 * BAY_SCALE
   ctx.beginPath()
   ctx.moveTo(BAY_PX_W / 2, BAY_PX_H)
   ctx.lineTo(BAY_PX_W / 2, BAY_PX_H * 0.32)
   ctx.moveTo(BAY_PX_W * 0.5, BAY_PX_H * 0.36)
   ctx.stroke()
-  ctx.lineWidth = 5
+  ctx.lineWidth = 5 * BAY_SCALE
   ctx.beginPath()
   ctx.arc(BAY_PX_W / 2, BAY_PX_H * 0.19, BAY_PX_W * 0.2, 0, Math.PI * 2)
   ctx.stroke()
@@ -257,22 +265,25 @@ export function createStoneTexture(rng: Rng): StoneTexture {
  * Both shaft walls: base tone, ashlar, the deep chapel bays, and the lit corner.
  * Everything except the bays is a handful of draw calls.
  */
-export function drawWalls(frame: Frame, texture: StoneTexture, atlas: BayAtlas): void {
+export function drawWalls(
+  frame: Frame,
+  texture: StoneTexture,
+  atlas: BayAtlas,
+  pull: 'left' | 'right' = 'right',
+): void {
   const leftEdge = sx(frame, 0)
   const rightEdge = sx(frame, SHAFT_WIDTH)
 
-  // `outward` is the direction from the shaft into the wall, so both walls are
-  // drawn by the same code and both are lit on the corner they present to the
-  // open water.
   drawWallFace(frame, texture, atlas, leftEdge, 0, -1)
   drawWallFace(frame, texture, atlas, rightEdge, frame.width, 1)
 
-  // The two lit corners are the strongest line in the frame: they are the edge
-  // the player is judging, so they are also the brightest thing that is not the
-  // bell itself.
-  const rimAlpha = 0.5 + frame.palette.daylight * 0.3
-  drawCornerLight(frame, leftEdge, 1, rimAlpha)
-  drawCornerLight(frame, rightEdge, -1, rimAlpha)
+  // The active pull wall's corner arris catches slightly stronger rim light,
+  // subtly echoing gravity's direction in peripheral vision.
+  const baseRim = 0.44 + frame.palette.daylight * 0.28
+  const leftRim = pull === 'left' ? Math.min(1, baseRim + 0.24) : baseRim * 0.85
+  const rightRim = pull === 'right' ? Math.min(1, baseRim + 0.24) : baseRim * 0.85
+  drawCornerLight(frame, leftEdge, 1, leftRim, pull === 'left')
+  drawCornerLight(frame, rightEdge, -1, rightRim, pull === 'right')
 }
 
 function drawWallFace(
@@ -565,58 +576,117 @@ function drawDepthMarks(frame: Frame, edgeX: number, outward: number): void {
 }
 
 /** The lit corner where wall meets water, plus the shadow it throws inward. */
-function drawCornerLight(frame: Frame, edgeX: number, facing: number, alpha: number): void {
+function drawCornerLight(
+  frame: Frame,
+  edgeX: number,
+  facing: number,
+  alpha: number,
+  activePull: boolean,
+): void {
   const { ctx, palette } = frame
-  const reach = frame.scale * 9
+  const reach = frame.scale * (activePull ? 13 : 8)
 
   // Light bleeding off the stone into the water.
   const bleed = ctx.createLinearGradient(edgeX, 0, edgeX + facing * reach, 0)
-  bleed.addColorStop(0, css(palette.rim, 0.16 * alpha))
+  bleed.addColorStop(0, css(palette.rim, (activePull ? 0.24 : 0.13) * alpha))
   bleed.addColorStop(1, css(palette.rim, 0))
   ctx.fillStyle = bleed
   ctx.fillRect(Math.min(edgeX, edgeX + facing * reach), 0, reach, frame.height)
 
   // The arris itself.
-  const width = Math.max(1.2, frame.scale * 0.4)
-  ctx.fillStyle = css(palette.rim, 0.55 * alpha)
+  const width = Math.max(1.2, frame.scale * (activePull ? 0.55 : 0.38))
+  ctx.fillStyle = css(palette.rim, (activePull ? 0.72 : 0.45) * alpha)
   ctx.fillRect(edgeX - (facing > 0 ? width : 0), 0, width, frame.height)
 
   const glow = frame.glow
   glow.save()
   glow.globalCompositeOperation = 'lighter'
-  glow.fillStyle = css(palette.rim, 0.3 * alpha)
+  glow.fillStyle = css(palette.rim, (activePull ? 0.42 : 0.22) * alpha)
   glow.fillRect(edgeX - width, 0, width * 2, frame.height)
   glow.restore()
 }
 
 /**
- * A tooth: the corbels the shaft is a slalom between.
- *
- * The silhouette is plotted straight from `reachAt`, which is also what
- * collision reads — so the shoulder the eye judges is the shoulder the
- * simulation uses, and threading one close is a real skill rather than a
- * cosmetic near-miss. Decoration is allowed to overhang, because that can only
- * make a survivable gap look tighter than it is.
+ * Draw a cathedral obstacle: either a single carved corbel tooth or a paired
+ * pointed arch gate spanning both walls.
  */
 export function drawTooth(frame: Frame, obstacle: Obstacle, earning: number): void {
-  const { ctx, palette } = frame
-  const facing = obstacle.side === 'left' ? 1 : -1
-  const rootX = obstacle.side === 'left' ? sx(frame, 0) : sx(frame, SHAFT_WIDTH)
   const y = sy(frame, obstacle.depth)
   const half = obstacle.height * frame.scale
   if (y + half * 2.2 < -40 || y - half * 2.2 > frame.height + 40) return
 
+  if (obstacle.kind === 'arch' && obstacle.oppositeReach) {
+    drawArchBackground(frame, obstacle, y, half)
+    drawPier(frame, obstacle, obstacle.side, obstacle.reach, earning)
+    const oppSide: 'left' | 'right' = obstacle.side === 'left' ? 'right' : 'left'
+    drawPier(frame, obstacle, oppSide, obstacle.oppositeReach, earning)
+    return
+  }
+
+  drawPier(frame, obstacle, obstacle.side, obstacle.reach, earning)
+}
+
+/**
+ * Recessed gothic vault framing a narrow arch gate. Drawn well into the fog so
+ * it reads as background architecture behind the playable passage, never stone
+ * that can collide with the bell.
+ */
+function drawArchBackground(frame: Frame, obstacle: Obstacle, y: number, half: number): void {
+  const { ctx, palette } = frame
+  const leftEdge = sx(frame, 0)
+  const rightEdge = sx(frame, SHAFT_WIDTH)
+  const leftReach = obstacle.side === 'left' ? obstacle.reach : (obstacle.oppositeReach ?? 0)
+  const rightReach = obstacle.side === 'right' ? obstacle.reach : (obstacle.oppositeReach ?? 0)
+  const gapLeft = sx(frame, leftReach)
+  const gapRight = sx(frame, SHAFT_WIDTH - rightReach)
+  const apexX = (gapLeft + gapRight) / 2
+  const crownY = y - half * 1.45
+
+  ctx.save()
+  // Soft recessed arch rib spanning the passage behind the water.
+  ctx.strokeStyle = shade(palette.stoneLit, -0.35, 0.2 + palette.daylight * 0.16)
+  ctx.lineWidth = Math.max(1.5, frame.scale * 0.7)
+  ctx.beginPath()
+  ctx.moveTo(gapLeft, y + half * 0.35)
+  ctx.quadraticCurveTo(gapLeft, crownY + half * 0.35, apexX, crownY)
+  ctx.quadraticCurveTo(gapRight, crownY + half * 0.35, gapRight, y + half * 0.35)
+  ctx.stroke()
+
+  // Subtle horizontal vault tie across the shaft wall plane.
+  ctx.strokeStyle = css(palette.stoneDark, 0.25)
+  ctx.lineWidth = Math.max(1, frame.scale * 0.45)
+  ctx.beginPath()
+  ctx.moveTo(leftEdge, y - half * 0.85)
+  ctx.lineTo(rightEdge, y - half * 0.85)
+  ctx.stroke()
+  ctx.restore()
+}
+
+const PIER_STEPS = 18
+
+function drawPier(
+  frame: Frame,
+  obstacle: Obstacle,
+  side: 'left' | 'right',
+  pierReach: number,
+  earning: number,
+): void {
+  const { ctx, palette } = frame
+  const facing = side === 'left' ? 1 : -1
+  const rootX = side === 'left' ? sx(frame, 0) : sx(frame, SHAFT_WIDTH)
+  const y = sy(frame, obstacle.depth)
+  const half = obstacle.height * frame.scale
+
   const seed = hash2(Math.round(obstacle.depth * 10), facing)
-  const tipX = rootX + facing * obstacle.reach * frame.scale
-  const steps = 18
+  const tipX = rootX + facing * pierReach * frame.scale
 
   const contour = (grow: number) => {
     ctx.beginPath()
     ctx.moveTo(rootX, y - half - grow)
-    for (let i = 0; i <= steps; i++) {
-      const t = -1 + (2 * i) / steps
+    for (let i = 0; i <= PIER_STEPS; i++) {
+      const t = -1 + (2 * i) / PIER_STEPS
       const d = obstacle.depth + t * obstacle.height
-      const reach = reachAt(obstacle, d) * frame.scale
+      const reach = reachAtValue(obstacle, d, pierReach) * frame.scale
       ctx.lineTo(rootX + facing * (reach + (reach > 0 ? grow : 0)), y + t * half)
     }
     ctx.lineTo(rootX, y + half + grow)
@@ -649,9 +719,6 @@ export function drawTooth(frame: Frame, obstacle: Obstacle, earning: number): vo
   ctx.restore()
 
   // --- The body ---------------------------------------------------------------
-  // Masonry reads as a dark silhouette against luminous water, lit only along
-  // the faces it turns to the light. That is what keeps it legible in greyscale
-  // at 1200 m, where hue has left the frame entirely.
   contour(0)
   const body = ctx.createLinearGradient(0, y - half, 0, y + half)
   body.addColorStop(0, shade(palette.stoneLit, -0.42))
@@ -664,8 +731,6 @@ export function drawTooth(frame: Frame, obstacle: Obstacle, earning: number): vo
   ctx.save()
   ctx.clip()
 
-  // The end catches light from the open shaft — the brightest stone in the
-  // frame, and the exact edge the player is judging.
   const endWidth = Math.max(half * 1.1, frame.scale * 6)
   const endLight = ctx.createLinearGradient(tipX - facing * endWidth, 0, tipX, 0)
   endLight.addColorStop(0, css(palette.stone, 0))
@@ -673,8 +738,6 @@ export function drawTooth(frame: Frame, obstacle: Obstacle, earning: number): vo
   ctx.fillStyle = endLight
   ctx.fillRect(Math.min(tipX, tipX - facing * endWidth), y - half, endWidth, half * 2)
 
-  // Ashlar carried across the corbel, so it is cut from the same wall. Light
-  // joints, not dark ones: on a body this close to black, a dark line vanishes.
   ctx.strokeStyle = shade(palette.stoneLit, -0.3, 0.16)
   ctx.lineWidth = 1
   ctx.beginPath()
@@ -686,25 +749,26 @@ export function drawTooth(frame: Frame, obstacle: Obstacle, earning: number): vo
   }
   ctx.stroke()
 
-  // Blind tracery incised into the face. Surface relief only.
   const panelW = Math.abs(tipX - rootX) * 0.4
   const panelH = half * 1.05
   const panelNear = rootX + facing * Math.abs(tipX - rootX) * 0.26
-  ctx.strokeStyle = shade(palette.stoneLit, -0.4, 0.22)
-  ctx.lineWidth = Math.max(1, frame.scale * 0.26)
-  for (let i = 0; i < 2; i++) {
-    const a = panelNear + facing * (panelW / 2) * i
-    const b = a + facing * (panelW / 2)
-    archPath(ctx, Math.min(a, b) + 1, Math.max(a, b) - 1, y + panelH * 0.5, y - panelH * 0.5)
-    ctx.stroke()
+  if (panelW > 8) {
+    ctx.strokeStyle = shade(palette.stoneLit, -0.4, 0.22)
+    ctx.lineWidth = Math.max(1, frame.scale * 0.26)
+    for (let i = 0; i < 2; i++) {
+      const a = panelNear + facing * (panelW / 2) * i
+      const b = a + facing * (panelW / 2)
+      archPath(ctx, Math.min(a, b) + 1, Math.max(a, b) - 1, y + panelH * 0.5, y - panelH * 0.5)
+      ctx.stroke()
+    }
   }
   ctx.restore()
 
   // --- The lit upper contour, and its crockets --------------------------------
   ctx.beginPath()
-  for (let i = 0; i <= steps / 2; i++) {
-    const t = -1 + (2 * i) / steps
-    const reach = reachAt(obstacle, obstacle.depth + t * obstacle.height) * frame.scale
+  for (let i = 0; i <= PIER_STEPS / 2; i++) {
+    const t = -1 + (2 * i) / PIER_STEPS
+    const reach = reachAtValue(obstacle, obstacle.depth + t * obstacle.height, pierReach) * frame.scale
     const px = rootX + facing * reach
     const py = y + t * half
     if (i === 0) ctx.moveTo(px, py)
@@ -715,18 +779,16 @@ export function drawTooth(frame: Frame, obstacle: Obstacle, earning: number): vo
   ctx.lineJoin = 'round'
   ctx.stroke()
 
-  const crockets = 3 + Math.floor(seed * 3)
+  const crockets = Math.min(4, Math.max(1, Math.floor(pierReach / 14) + Math.floor(seed * 2)))
   for (let i = 0; i < crockets; i++) {
     const t = -0.92 + (i / crockets) * 0.86
     const d = obstacle.depth + t * obstacle.height
-    const reach = reachAt(obstacle, d) * frame.scale
+    const reach = reachAtValue(obstacle, d, pierReach) * frame.scale
     if (reach < frame.scale * 3) continue
     const px = rootX + facing * reach
     const py = y + t * half
     const size = half * (0.24 + hash3(i, Math.round(obstacle.depth), 1) * 0.14)
 
-    // A curled leaf hook growing off the sweep. It overhangs the collision
-    // profile, which is the safe direction.
     ctx.beginPath()
     ctx.moveTo(px, py + size * 0.45)
     ctx.quadraticCurveTo(px + facing * size * 1.15, py - size * 0.1, px + facing * size * 0.55, py - size * 0.85)
@@ -740,9 +802,6 @@ export function drawTooth(frame: Frame, obstacle: Obstacle, earning: number): vo
   }
 
   // --- The moulded terminal ----------------------------------------------------
-  // A chamfered end with one bright arris. A carved face at this size collapses
-  // into two dots and a snout; a moulding stays unmistakably architectural down
-  // to a handful of pixels, and the arris is the exact column being timed.
   const chamfer = Math.max(2, half * 0.3)
   ctx.save()
   contour(0)
@@ -764,10 +823,6 @@ export function drawTooth(frame: Frame, obstacle: Obstacle, earning: number): vo
   )
 
   if (earning > 0.02) {
-    // While the player is earning, the stone they are riding lights up. This is
-    // the entire wall-riding tutorial: no words, just the masonry catching fire.
-    // Radial, not a gradient-filled box — a rectangle of light has corners, and
-    // the eye finds them instantly.
     const glow = frame.glow
     glow.save()
     glow.globalCompositeOperation = 'lighter'
@@ -781,12 +836,10 @@ export function drawTooth(frame: Frame, obstacle: Obstacle, earning: number): vo
     glow.fillStyle = halo
     glow.fillRect(tipX - spread, y - spread, spread * 2, spread * 2)
 
-    // The lit contour flares too, so the cue is attached to the whole edge
-    // being ridden rather than to one point on it.
     glow.beginPath()
-    for (let i = 0; i <= steps; i++) {
-      const t = -1 + (2 * i) / steps
-      const reach = reachAt(obstacle, obstacle.depth + t * obstacle.height) * frame.scale
+    for (let i = 0; i <= PIER_STEPS; i++) {
+      const t = -1 + (2 * i) / PIER_STEPS
+      const reach = reachAtValue(obstacle, obstacle.depth + t * obstacle.height, pierReach) * frame.scale
       const px = rootX + facing * reach
       const py = y + t * half
       if (i === 0) glow.moveTo(px, py)
@@ -798,6 +851,107 @@ export function drawTooth(frame: Frame, obstacle: Obstacle, earning: number): vo
     glow.stroke()
     glow.restore()
   }
+}
+
+/**
+ * A hanging votive censer suspended by a chain from a stone spur's shoulder.
+ * Warm amber light inside a pierced gothic brass housing invites the player
+ * to skim close to the masonry.
+ */
+export function drawShrine(frame: Frame, shrine: Shrine): void {
+  const { ctx, glow, palette, view } = frame
+  const y = sy(frame, shrine.depth)
+  if (y < -60 || y > frame.height + 60) return
+
+  const sway = Math.sin(view.time * 1.8 + shrine.depth * 0.17) * frame.scale * 0.8
+  const x = sx(frame, shrine.x) + sway
+  const ax = sx(frame, shrine.anchorX)
+  const ay = sy(frame, shrine.anchorDepth)
+  const r = Math.max(4.5, frame.scale * 2.5)
+
+  ctx.save()
+  // Suspension chain from the overhanging stone.
+  ctx.strokeStyle = shade(palette.stoneLit, -0.2, shrine.claimed ? 0.35 : 0.78)
+  ctx.lineWidth = Math.max(1, frame.scale * 0.28)
+  ctx.beginPath()
+  ctx.moveTo(ax, ay)
+  ctx.quadraticCurveTo((ax + x) * 0.5, ay + (y - ay) * 0.35, x, y - r * 1.45)
+  ctx.stroke()
+
+  // Gothic censer silhouette: pointed spire cap, hexagonal lantern body, pointed pendant finial.
+  const censerBody = () => {
+    ctx.beginPath()
+    ctx.moveTo(x, y - r * 1.55)
+    ctx.lineTo(x + r * 0.75, y - r * 0.6)
+    ctx.lineTo(x + r * 0.92, y + r * 0.2)
+    ctx.lineTo(x, y + r * 1.45)
+    ctx.lineTo(x - r * 0.92, y + r * 0.2)
+    ctx.lineTo(x - r * 0.75, y - r * 0.6)
+    ctx.closePath()
+  }
+
+  if (shrine.claimed) {
+    censerBody()
+    ctx.fillStyle = css(palette.stoneDark, 0.7)
+    ctx.fill()
+    ctx.strokeStyle = shade(palette.stoneLit, -0.35, 0.45)
+    ctx.lineWidth = Math.max(0.8, frame.scale * 0.24)
+    ctx.stroke()
+    ctx.restore()
+    return
+  }
+
+  const pulse = 0.8 + 0.2 * Math.sin(view.time * 4.2 + shrine.depth)
+
+  // Subtle dashed pickup ring so the grab zone is honest and readable.
+  ctx.strokeStyle = css(LANTERN_HOT, 0.34 * pulse)
+  ctx.lineWidth = Math.max(1, frame.scale * 0.28)
+  ctx.setLineDash([frame.scale * 1.2, frame.scale * 1.5])
+  ctx.beginPath()
+  ctx.arc(x, y, shrine.radius * frame.scale * 0.66, 0, Math.PI * 2)
+  ctx.stroke()
+  ctx.setLineDash([])
+
+  // Dark outer bronze casing + glowing amber core + gothic cross-ribs so the
+  // censer reads unmistakably as cathedral metalwork even in greyscale.
+  censerBody()
+  ctx.fillStyle = css(EMBER, 0.96)
+  ctx.fill()
+  ctx.strokeStyle = css(palette.stoneDark, 0.96)
+  ctx.lineWidth = Math.max(1.5, frame.scale * 0.44)
+  ctx.stroke()
+
+  // Bright lancet flame window inside the brass frame.
+  ctx.fillStyle = `rgba(255,250,228,${0.94 * pulse})`
+  ctx.beginPath()
+  ctx.moveTo(x, y - r * 0.78)
+  ctx.quadraticCurveTo(x + r * 0.48, y - r * 0.1, x, y + r * 0.62)
+  ctx.quadraticCurveTo(x - r * 0.48, y - r * 0.1, x, y - r * 0.78)
+  ctx.closePath()
+  ctx.fill()
+
+  // Dark spire cap, waist band, and vertical rib.
+  ctx.strokeStyle = css(palette.stoneDark, 0.92)
+  ctx.lineWidth = Math.max(1, frame.scale * 0.28)
+  ctx.beginPath()
+  ctx.moveTo(x - r * 0.84, y - r * 0.5)
+  ctx.lineTo(x + r * 0.84, y - r * 0.5)
+  ctx.moveTo(x - r * 0.86, y + r * 0.25)
+  ctx.lineTo(x + r * 0.86, y + r * 0.25)
+  ctx.stroke()
+  ctx.restore()
+
+  // Focused emissive amber halo (controlled so it never washes out the silhouette).
+  const haloR = r * 4.2
+  glow.save()
+  glow.globalCompositeOperation = 'lighter'
+  const halo = glow.createRadialGradient(x, y, 0, x, y, haloR)
+  halo.addColorStop(0, css(LANTERN_HOT, 0.52 * pulse))
+  halo.addColorStop(0.35, css(EMBER, 0.18 * pulse))
+  halo.addColorStop(1, css(EMBER, 0))
+  glow.fillStyle = halo
+  glow.fillRect(x - haloR, y - haloR, haloR * 2, haloR * 2)
+  glow.restore()
 }
 
 /**

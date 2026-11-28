@@ -6,11 +6,21 @@ import {
   SHAFT_WIDTH,
   distanceToStone,
   visibleObstacles,
+  visibleShrines,
   type BallastState,
 } from './simulation.ts'
-import { createPalette, samplePalette, css } from './art/palette.ts'
-import { createBloom, type Bloom } from '../../lib/bloom.ts'
-import { createStoneTexture, createBayAtlas, drawBells, drawTooth, drawWalls, type BayAtlas, type StoneTexture } from './art/cathedral.ts'
+import { createPalette, samplePalette, css, LANTERN_COOL } from './art/palette.ts'
+import { createCathedralGlow, type CathedralGlow } from './art/glow.ts'
+import {
+  createStoneTexture,
+  createBayAtlas,
+  drawBells,
+  drawShrine,
+  drawTooth,
+  drawWalls,
+  type BayAtlas,
+  type StoneTexture,
+} from './art/cathedral.ts'
 import {
   createGrain,
   drawCaustics,
@@ -25,7 +35,13 @@ import {
   paintWater,
   type GrainTexture,
 } from './art/atmosphere.ts'
-import { drawPlayer, drawTension, drawWake } from './art/player.ts'
+import {
+  drawCallouts,
+  drawDeathDiagnostic,
+  drawPlayer,
+  drawTension,
+  drawWake,
+} from './art/player.ts'
 import type { BallastView } from './art/view.ts'
 import type { Frame } from './art/frame.ts'
 
@@ -49,11 +65,32 @@ const MAX_SHAFT_FRACTION = 0.78
 /** The bell sits high in the frame, so most of the screen is what comes next. */
 const PLAYER_SCREEN_FRACTION = 0.34
 
+export function computeShaftScale(width: number, height: number): number {
+  return Math.min(
+    height / VIEW_METRES,
+    (width * MAX_SHAFT_FRACTION) / SHAFT_WIDTH,
+  )
+}
+
+/** Exact CSS-pixel position of the bell on screen, for bursts and hit markers. */
+export function bellScreenPosition(
+  state: BallastState,
+  width: number,
+  height: number,
+): { x: number; y: number } {
+  const scale = computeShaftScale(width, height)
+  const originX = (width - SHAFT_WIDTH * scale) / 2
+  return {
+    x: originX + state.x * scale,
+    y: height * PLAYER_SCREEN_FRACTION,
+  }
+}
+
 interface Resources {
   stone: StoneTexture
   bays: BayAtlas
   grain: GrainTexture
-  bloom: Bloom
+  glow: CathedralGlow
   width: number
   height: number
 }
@@ -69,13 +106,13 @@ function getResources(width: number, height: number): Resources {
       stone: createStoneTexture(rng),
       bays: createBayAtlas(rng),
       grain: createGrain(rng),
-      bloom: createBloom(width, height),
+      glow: createCathedralGlow(width, height),
       width,
       height,
     }
   }
   if (resources.width !== width || resources.height !== height) {
-    resources.bloom.resize(width, height)
+    resources.glow.resize(width, height)
     resources.width = width
     resources.height = height
   }
@@ -97,6 +134,10 @@ const frame: Frame = {
   quality: 1,
 }
 
+export interface RenderOptions {
+  touch?: boolean
+}
+
 export function render(
   ctx: CanvasRenderingContext2D,
   state: BallastState,
@@ -104,17 +145,14 @@ export function render(
   view: BallastView,
   width: number,
   height: number,
+  options: RenderOptions = {},
 ): void {
-  const { stone, bays, grain, bloom } = getResources(width, height)
-
-  const scale = Math.min(
-    height / VIEW_METRES,
-    (width * MAX_SHAFT_FRACTION) / SHAFT_WIDTH,
-  )
+  const { stone, bays, grain, glow } = getResources(width, height)
+  const scale = computeShaftScale(width, height)
 
   samplePalette(palette, state.depth)
   frame.ctx = ctx
-  frame.glow = bloom.ctx
+  frame.glow = glow.ctx
   frame.width = width
   frame.height = height
   frame.scale = scale
@@ -123,7 +161,7 @@ export function render(
   frame.depth = state.depth
   frame.view = view
 
-  bloom.begin()
+  glow.begin()
 
   // --- Water and the light still reaching it ---------------------------------
   paintWater(frame)
@@ -131,17 +169,20 @@ export function render(
   drawSurface(frame)
 
   // --- The cathedral ---------------------------------------------------------
-  drawWalls(frame, stone, bays)
+  drawWalls(frame, stone, bays, state.pull)
   drawCaustics(frame)
   drawBells(frame)
 
   const distance = distanceToStone(state)
   for (const obstacle of visibleObstacles(state, 340, 170)) {
-    // A tooth lights up only if it is the stone the player is actually earning
-    // against, so the cue points at the specific risk being taken.
     const level = Math.abs(obstacle.depth - state.depth) < obstacle.height * 2.4
-    const riding = obstacle.side === (state.x < SHAFT_WIDTH / 2 ? 'left' : 'right')
+    const riding = obstacle.kind === 'arch'
+      || obstacle.side === (state.x < SHAFT_WIDTH / 2 ? 'left' : 'right')
     drawTooth(frame, obstacle, level && riding ? view.earn : 0)
+  }
+
+  for (const shrine of visibleShrines(state, 340, 170)) {
+    drawShrine(frame, shrine)
   }
 
   // --- Everything suspended in the water -------------------------------------
@@ -159,12 +200,78 @@ export function render(
   renderParticles(ctx, juice.particles)
 
   // --- Post ------------------------------------------------------------------
-  bloom.composite(ctx, width, height, 1)
+  glow.composite(ctx, width, height, 1)
   drawEarningBands(frame, state, Math.max(0, distance))
   drawVignette(frame)
   drawGrain(frame, grain)
+  drawCallouts(frame)
 
-  if (!state.alive) drawEpitaph(frame, view)
+  if (view.holdFade > 0.01 && state.alive) {
+    drawHoldPrompt(frame, state, options.touch === true)
+  }
+
+  if (!state.alive) {
+    drawEpitaph(frame, view)
+    drawDeathDiagnostic(frame, state)
+  }
+}
+
+/** High-contrast start-hold prompt suspended cleanly in the open shaft. */
+function drawHoldPrompt(frame: Frame, state: BallastState, touch: boolean): void {
+  const { ctx, view } = frame
+  const alpha = view.holdFade
+  const pulse = 0.84 + 0.16 * Math.sin(view.time * 3.2)
+  const cx = frame.width / 2
+  // Sit in clear water between the bell (34% height) and the first spur (~65%).
+  const cy = Math.min(frame.height * 0.56, frame.anchorY + Math.max(66, frame.height * 0.14))
+
+  const primary = touch ? 'TAP ANYWHERE TO DESCEND' : 'SPACE OR CLICK TO DESCEND'
+  const secondary = state.pull === 'right' ? 'GRAVITY PULLS RIGHT  →' : '←  GRAVITY PULLS LEFT'
+
+  const fontSize = Math.max(11, Math.min(15, Math.round(frame.width * 0.032)))
+  const subSize = Math.max(10, Math.min(12, fontSize - 2))
+
+  ctx.save()
+  ctx.globalAlpha = alpha
+  ctx.font = `700 ${fontSize}px Orbitron, ui-monospace, monospace`
+  const primaryW = ctx.measureText(primary).width
+  ctx.font = `600 ${subSize}px Orbitron, ui-monospace, monospace`
+  const subW = ctx.measureText(secondary).width
+
+  const pillW = Math.min(frame.width - 28, Math.max(primaryW, subW) + 34)
+  const pillH = fontSize + subSize + 26
+  const rx = cx - pillW / 2
+  const ry = cy - pillH / 2
+  const rad = 10
+
+  // Dark cathedral glass pill so text stays crisp over bright surface water.
+  ctx.beginPath()
+  ctx.moveTo(rx + rad, ry)
+  ctx.lineTo(rx + pillW - rad, ry)
+  ctx.quadraticCurveTo(rx + pillW, ry, rx + pillW, ry + rad)
+  ctx.lineTo(rx + pillW, ry + pillH - rad)
+  ctx.quadraticCurveTo(rx + pillW, ry + pillH, rx + pillW - rad, ry + pillH)
+  ctx.lineTo(rx + rad, ry + pillH)
+  ctx.quadraticCurveTo(rx, ry + pillH, rx, ry + pillH - rad)
+  ctx.lineTo(rx, ry + rad)
+  ctx.quadraticCurveTo(rx, ry, rx + rad, ry)
+  ctx.closePath()
+  ctx.fillStyle = 'rgba(4, 14, 18, 0.78)'
+  ctx.fill()
+  ctx.strokeStyle = css(LANTERN_COOL, 0.55 * pulse)
+  ctx.lineWidth = 1.2
+  ctx.stroke()
+
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.font = `700 ${fontSize}px Orbitron, ui-monospace, monospace`
+  ctx.fillStyle = `rgba(244, 252, 248, ${0.96 * pulse})`
+  ctx.fillText(primary, cx, cy - subSize * 0.58)
+
+  ctx.font = `600 ${subSize}px Orbitron, ui-monospace, monospace`
+  ctx.fillStyle = css(LANTERN_COOL, 0.92)
+  ctx.fillText(secondary, cx, cy + fontSize * 0.78)
+  ctx.restore()
 }
 
 /**
@@ -176,7 +283,7 @@ export function render(
  */
 function drawEarningBands(frame: Frame, state: BallastState, distance: number): void {
   const earn = frame.view.earn
-  if (earn < 0.03 || !state.alive) return
+  if (earn < 0.03 || !state.alive || state.holding) return
 
   const { ctx } = frame
   const towardLeft = state.x < SHAFT_WIDTH / 2
@@ -196,14 +303,14 @@ function drawEarningBands(frame: Frame, state: BallastState, distance: number): 
   ctx.restore()
 }
 
-/** The water goes still, the colour drains, and the depth is left on screen. */
+/** The water goes still, the colour drains, and the impact plays out before Game Over. */
 function drawEpitaph(frame: Frame, view: BallastView): void {
   const since = view.time - view.deathTime
   const t = clamp(since / 1.1, 0, 1)
   const { ctx } = frame
 
   ctx.save()
-  ctx.fillStyle = `rgba(2,6,10,${t * 0.55})`
+  ctx.fillStyle = `rgba(2,6,10,${t * 0.58})`
   ctx.fillRect(0, 0, frame.width, frame.height)
   ctx.globalCompositeOperation = 'lighter'
   ctx.fillStyle = css(frame.palette.rim, (1 - t) * 0.16)

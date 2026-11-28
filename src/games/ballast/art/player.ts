@@ -1,6 +1,6 @@
 import { clamp } from '../../../lib/math.ts'
 import { PLAYER_RADIUS, effectiveMultiplier, type BallastState } from '../simulation.ts'
-import { css, shade, LANTERN_COOL, LANTERN_HOT, mixRgb, type Rgb } from './palette.ts'
+import { css, shade, LANTERN_COOL, LANTERN_HOT, EMBER, mixRgb, type Rgb } from './palette.ts'
 import { readTrail, type TrailSample } from './view.ts'
 import { sx, sy, type Frame } from './frame.ts'
 
@@ -8,11 +8,11 @@ import { sx, sy, type Frame } from './frame.ts'
  * The bell.
  *
  * The player is a diving bell with a lantern inside, and every part of it is
- * doing a job: the **roll** shows which wall gravity is pulling toward, the
- * **lantern colour** shows whether the multiplier is climbing, the **ring gauge**
- * shows how much is riding on the current line, and the **wake** shows the arc
- * that got you here. None of that is in the HUD, because at this speed the
- * player never looks away from the bell.
+ * doing a job: the **roll and directional chevrons** show which wall gravity is
+ * pulling toward, the **lantern colour** shows whether the multiplier is
+ * climbing, the **ring gauge** shows how much is riding on the current line
+ * (and shrinks over 150 ms during the double-flip grace window), and the
+ * **wake** shows the arc that got you here.
  *
  * The drawn body is deliberately a little larger than `PLAYER_RADIUS`: the
  * hitbox is smaller than the silhouette, so a near miss that looked survivable
@@ -40,8 +40,6 @@ export function drawWake(frame: Frame): void {
     const a = trailScratch[i - 1]
     const b = trailScratch[i]
     if (!a || !b) continue
-    // Newest samples are widest and brightest, so the ribbon reads as trailing
-    // out of the bell rather than leading it.
     const t = i / count
     const heat = (a.heat + b.heat) * 0.5
     mixRgb(LANTERN_COOL, LANTERN_HOT, clamp(heat * 0.6 + frame.view.heat * 0.6, 0, 1), lanternColor)
@@ -63,16 +61,18 @@ export function drawWake(frame: Frame): void {
 export function drawPlayer(frame: Frame, state: BallastState): void {
   const { ctx, view, palette } = frame
   const x = sx(frame, state.x)
-  const y = frame.anchorY
+  const bob = state.holding ? Math.sin(view.time * 2.6) * frame.scale * 1.1 : 0
+  const y = frame.anchorY + bob
   const r = PLAYER_RADIUS * frame.scale * BODY_SCALE
   const heat = clamp(view.heat * 0.65 + view.earn * 0.5, 0, 1)
   mixRgb(LANTERN_COOL, LANTERN_HOT, heat, lanternColor)
 
   drawLanternField(frame, x, y, r, heat)
+  drawPullCue(frame, state, x, y, r)
 
   ctx.save()
   ctx.translate(x, y)
-  ctx.rotate(view.bank * 0.42)
+  ctx.rotate(view.bank * 0.52)
 
   // --- Body ------------------------------------------------------------------
   bellPath(ctx, r)
@@ -83,8 +83,6 @@ export function drawPlayer(frame: Frame, state: BallastState): void {
   ctx.fillStyle = body
   ctx.fill()
 
-  // The lit side is the side the light is on, which at depth is the lantern
-  // itself — so the bell always looks internally lit rather than flat.
   ctx.save()
   ctx.clip()
   const inner = ctx.createRadialGradient(0, r * 0.25, 0, 0, r * 0.25, r * 1.6)
@@ -96,7 +94,7 @@ export function drawPlayer(frame: Frame, state: BallastState): void {
   ctx.restore()
 
   bellPath(ctx, r)
-  ctx.strokeStyle = css(WARM_WHITE, 0.4)
+  ctx.strokeStyle = css(WARM_WHITE, 0.45)
   ctx.lineWidth = Math.max(1, r * 0.11)
   ctx.stroke()
 
@@ -117,12 +115,11 @@ export function drawPlayer(frame: Frame, state: BallastState): void {
   const portR = r * 0.42
   ctx.beginPath()
   ctx.arc(0, r * 0.02, portR, 0, Math.PI * 2)
-  ctx.fillStyle = css(lanternColor, 0.9 * view.lanternFlicker)
+  ctx.fillStyle = css(lanternColor, 0.92 * view.lanternFlicker)
   ctx.fill()
   ctx.strokeStyle = css(palette.stoneDark, 0.9)
   ctx.lineWidth = Math.max(0.8, r * 0.1)
   ctx.stroke()
-  // A gothic cross mullion, because even the window on the bell belongs here.
   ctx.beginPath()
   ctx.moveTo(-portR, r * 0.02)
   ctx.lineTo(portR, r * 0.02)
@@ -137,6 +134,68 @@ export function drawPlayer(frame: Frame, state: BallastState): void {
   drawFlipPulses(frame, x, y, r)
 }
 
+/**
+ * Unmistakable pull-direction indicator attached to the bell.
+ *
+ * Two luminous chevrons stream gently outward on the wall side gravity is
+ * pulling toward, backed by a dark casing stroke so the cue stays readable in
+ * greyscale and against sunlit surface water.
+ */
+function drawPullCue(
+  frame: Frame,
+  state: BallastState,
+  x: number,
+  y: number,
+  r: number,
+): void {
+  const { ctx, glow, view } = frame
+  const dir = state.pull === 'right' ? 1 : -1
+  const cycle = (view.time * 2.4) % 1
+
+  ctx.save()
+  ctx.lineCap = 'round'
+  ctx.lineJoin = 'round'
+
+  for (let i = 0; i < 2; i++) {
+    const phase = (cycle + i * 0.5) % 1
+    const dist = r * (2.35 + phase * 1.75)
+    const cx = x + dir * dist
+    const alpha = Math.sin(phase * Math.PI) * (state.holding ? 0.95 : 0.82)
+    if (alpha <= 0.04) continue
+    const size = r * (0.58 - phase * 0.12)
+
+    const buildChevron = (target: CanvasRenderingContext2D) => {
+      target.beginPath()
+      target.moveTo(cx - dir * size * 0.55, y - size)
+      target.lineTo(cx + dir * size * 0.5, y)
+      target.lineTo(cx - dir * size * 0.55, y + size)
+    }
+
+    // Dark outline for greyscale / daylight contrast.
+    buildChevron(ctx)
+    ctx.strokeStyle = `rgba(3,10,14,${0.72 * alpha})`
+    ctx.lineWidth = Math.max(2.6, r * 0.36)
+    ctx.stroke()
+
+    // Crisp bright core.
+    ctx.strokeStyle = css(WARM_WHITE, 0.92 * alpha)
+    ctx.lineWidth = Math.max(1.4, r * 0.19)
+    ctx.stroke()
+
+    // Soft emissive echo in bloom.
+    glow.save()
+    glow.globalCompositeOperation = 'lighter'
+    glow.lineCap = 'round'
+    glow.lineJoin = 'round'
+    buildChevron(glow)
+    glow.strokeStyle = css(lanternColor, 0.55 * alpha)
+    glow.lineWidth = Math.max(1.8, r * 0.28)
+    glow.stroke()
+    glow.restore()
+  }
+  ctx.restore()
+}
+
 /** The bell silhouette in local coordinates: dome above, flared skirt below. */
 function bellPath(ctx: CanvasRenderingContext2D, r: number): void {
   ctx.beginPath()
@@ -148,45 +207,47 @@ function bellPath(ctx: CanvasRenderingContext2D, r: number): void {
 }
 
 /**
- * The light the bell throws. This is the only thing lighting the stone at
- * depth, so its reach is also how far ahead the player can read the shaft.
+ * The light the bell throws, offset subtly toward the pull direction so the
+ * water itself leans toward the active wall.
  */
 function drawLanternField(frame: Frame, x: number, y: number, r: number, heat: number): void {
   const glow = frame.glow
   const flicker = frame.view.lanternFlicker
-  const reach = r * (5 + heat * 3) * (0.92 + flicker * 0.12)
+  const reach = r * (5.2 + heat * 3) * (0.92 + flicker * 0.12)
+  const lx = x + frame.view.pullDir * r * 1.1
 
   glow.save()
   glow.globalCompositeOperation = 'lighter'
-  const field = glow.createRadialGradient(x, y, 0, x, y, reach)
-  // Deliberately hollow in the middle: the bell has to stay a readable object
-  // inside its own light, not a bright smudge with a lamp painted on it.
-  field.addColorStop(0, css(lanternColor, 0.1 * flicker))
-  field.addColorStop(0.3, css(lanternColor, 0.12 * flicker))
-  field.addColorStop(0.65, css(lanternColor, 0.04 * flicker))
+  const field = glow.createRadialGradient(lx, y, 0, lx, y, reach)
+  field.addColorStop(0, css(lanternColor, 0.12 * flicker))
+  field.addColorStop(0.32, css(lanternColor, 0.14 * flicker))
+  field.addColorStop(0.68, css(lanternColor, 0.045 * flicker))
   field.addColorStop(1, css(lanternColor, 0))
   glow.fillStyle = field
-  glow.fillRect(x - reach, y - reach, reach * 2, reach * 2)
+  glow.fillRect(lx - reach, y - reach, reach * 2, reach * 2)
   glow.restore()
 }
 
 /**
- * The multiplier, drawn on the bell rather than in the HUD.
+ * The multiplier ring on the bell, plus the 150 ms double-flip grace telegraph.
  *
- * A ring that fills as the multiplier climbs and empties the instant it breaks,
- * so the thing the player is risking is attached to the thing at risk.
+ * When a player flips while holding a multiplier, a warm amber ghost arc winds
+ * down around the bell for 150 ms — visually inviting a quick second tap to
+ * save the hold before it dissolves.
  */
 function drawGauge(frame: Frame, state: BallastState, x: number, y: number, r: number): void {
-  const { ctx } = frame
+  const { ctx, view } = frame
   const value = effectiveMultiplier(state)
   const fill = clamp((value - 1) / 11, 0, 1)
-  if (fill < 0.005 && frame.view.earn < 0.02) return
+  const grace = view.doubleGrace
+  const hasGrace = grace > 0.02 && view.pendingEffective > 1.05
+  if (fill < 0.005 && view.earn < 0.02 && !hasGrace) return
 
   const radius = r * 2.05
   const start = -Math.PI / 2
   ctx.save()
   ctx.lineCap = 'round'
-  ctx.strokeStyle = css(lanternColor, 0.14)
+  ctx.strokeStyle = css(hasGrace ? LANTERN_HOT : lanternColor, hasGrace ? 0.28 : 0.14)
   ctx.lineWidth = Math.max(1.4, r * 0.2)
   ctx.beginPath()
   ctx.arc(x, y, radius, start, start + Math.PI * 2)
@@ -196,24 +257,54 @@ function drawGauge(frame: Frame, state: BallastState, x: number, y: number, r: n
   glow.save()
   glow.globalCompositeOperation = 'lighter'
   glow.lineCap = 'round'
-  glow.strokeStyle = css(lanternColor, 0.85)
-  glow.lineWidth = Math.max(1.6, r * 0.24)
-  glow.beginPath()
-  glow.arc(x, y, radius, start, start + Math.PI * 2 * fill)
-  glow.stroke()
+
+  if (fill >= 0.005) {
+    glow.strokeStyle = css(lanternColor, 0.85)
+    glow.lineWidth = Math.max(1.6, r * 0.24)
+    glow.beginPath()
+    glow.arc(x, y, radius, start, start + Math.PI * 2 * fill)
+    glow.stroke()
+  }
+
+  // Shrinking amber arc during the 150 ms double-flip save window.
+  if (hasGrace) {
+    const sweep = Math.PI * 2 * grace
+    const endAngle = start + sweep
+    ctx.strokeStyle = css(LANTERN_HOT, 0.92 * (0.45 + grace * 0.55))
+    ctx.lineWidth = Math.max(2.0, r * 0.28)
+    ctx.beginPath()
+    ctx.arc(x, y, radius * 1.18, start, endAngle)
+    ctx.stroke()
+
+    glow.strokeStyle = css(EMBER, 0.9 * grace)
+    glow.lineWidth = Math.max(2.2, r * 0.34)
+    glow.beginPath()
+    glow.arc(x, y, radius * 1.18, start, endAngle)
+    glow.stroke()
+
+    // Leading spark bead marking the exact closing edge of the 150 ms window.
+    const bx = x + Math.cos(endAngle) * radius * 1.18
+    const by = y + Math.sin(endAngle) * radius * 1.18
+    ctx.fillStyle = css(WARM_WHITE, 0.95)
+    ctx.beginPath()
+    ctx.arc(bx, by, Math.max(2, r * 0.22), 0, Math.PI * 2)
+    ctx.fill()
+  }
+
   glow.restore()
   ctx.restore()
 
-  if (value >= 1.4) {
+  const shownValue = hasGrace ? view.pendingEffective : value
+  if (shownValue >= 1.4) {
     const size = Math.max(11, r * 1.5)
     ctx.save()
     ctx.font = `700 ${size}px Orbitron, ui-monospace, monospace`
     ctx.textAlign = 'center'
     ctx.textBaseline = 'alphabetic'
-    const label = `${value.toFixed(1)}×`
-    ctx.fillStyle = 'rgba(0,0,0,0.55)'
+    const label = hasGrace ? `${shownValue.toFixed(1)}×?` : `${shownValue.toFixed(1)}×`
+    ctx.fillStyle = 'rgba(0,0,0,0.62)'
     ctx.fillText(label, x + 1, y - radius - size * 0.5 + 1)
-    ctx.fillStyle = css(lanternColor, 0.98)
+    ctx.fillStyle = css(hasGrace ? LANTERN_HOT : lanternColor, hasGrace ? 0.78 + grace * 0.22 : 0.98)
     ctx.fillText(label, x, y - radius - size * 0.5)
     ctx.restore()
   }
@@ -222,10 +313,8 @@ function drawGauge(frame: Frame, state: BallastState, x: number, y: number, r: n
 /**
  * Flip feedback.
  *
- * A flip happens several times a second, so it gets a displaced-water ring and
- * nothing louder — screenshake here would turn the whole game into noise. The
- * double flip is rare and hard, so it gets a distinct chevron flash: the player
- * needs to know they made the window.
+ * A flip gets a displaced-water ring; a double flip gets two distinct golden
+ * rings chasing each other so the player knows they made the 150 ms window.
  */
 function drawFlipPulses(frame: Frame, x: number, y: number, r: number): void {
   const glow = frame.glow
@@ -238,16 +327,12 @@ function drawFlipPulses(frame: Frame, x: number, y: number, r: number): void {
     glow.strokeStyle = css(lanternColor, 0.28 * view.flipPulse * view.flipPulse)
     glow.lineWidth = Math.max(1, r * 0.45 * view.flipPulse)
     glow.beginPath()
-    // Wider than it is tall: this is water shouldered aside, not a shockwave.
     glow.ellipse(x, y, r * (1 + t * 5), r * (1 + t * 2.6), 0, 0, Math.PI * 2)
     glow.stroke()
     glow.restore()
   }
 
   if (view.doublePulse > 0.001) {
-    // Two rings chasing each other, because that is literally what happened —
-    // and it is the one piece of feedback the player must not miss, since the
-    // whole multiplier survived on a window a sixth of a second wide.
     const p = view.doublePulse
     glow.save()
     glow.globalCompositeOperation = 'lighter'
@@ -255,24 +340,45 @@ function drawFlipPulses(frame: Frame, x: number, y: number, r: number): void {
       const phase = Math.max(0, Math.min(1, (1 - p) * 1.4 - i * 0.28))
       if (phase <= 0) continue
       const fade = (1 - phase) * (1 - phase)
-      glow.strokeStyle = css(LANTERN_HOT, 0.55 * fade)
-      glow.lineWidth = Math.max(1.2, r * 0.34 * fade)
+      glow.strokeStyle = css(LANTERN_HOT, 0.65 * fade)
+      glow.lineWidth = Math.max(1.4, r * 0.36 * fade)
       glow.beginPath()
-      glow.ellipse(x, y, r * (1 + phase * 6.5), r * (1 + phase * 3.4), 0, 0, Math.PI * 2)
+      glow.ellipse(x, y, r * (1 + phase * 6.8), r * (1 + phase * 3.6), 0, 0, Math.PI * 2)
       glow.stroke()
     }
     glow.restore()
   }
 }
 
+/** Floating world-space feedback for double-flip saves and claimed censers. */
+export function drawCallouts(frame: Frame): void {
+  const { ctx, view } = frame
+  const size = Math.max(11, Math.round(frame.scale * 3.8))
+  ctx.save()
+  ctx.font = `700 ${size}px Orbitron, ui-monospace, monospace`
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  for (const c of view.callouts) {
+    if (c.life <= 0) continue
+    const t = c.life / c.maxLife
+    const alpha = Math.min(1, t * 2.2)
+    const x = sx(frame, c.x)
+    const y = sy(frame, c.depth)
+    ctx.fillStyle = `rgba(0,0,0,${0.7 * alpha})`
+    ctx.fillText(c.text, x + 1, y + 1.5)
+    ctx.fillStyle = css(c.warm ? LANTERN_HOT : LANTERN_COOL, alpha)
+    ctx.fillText(c.text, x, y)
+  }
+  ctx.restore()
+}
+
 /**
  * The tension line: while the bell is inside the earning band, a taut thread
- * connects it to the stone it is riding. It is the clearest possible statement
- * of the only question the game asks — how close, and can you still get out.
+ * connects it to the stone it is riding.
  */
 export function drawTension(frame: Frame, state: BallastState, distance: number): void {
   const earn = frame.view.earn
-  if (earn < 0.06 || !state.alive) return
+  if (earn < 0.06 || !state.alive || state.holding) return
 
   const glow = frame.glow
   const x = sx(frame, state.x)
@@ -282,7 +388,7 @@ export function drawTension(frame: Frame, state: BallastState, distance: number)
 
   glow.save()
   glow.globalCompositeOperation = 'lighter'
-  glow.strokeStyle = css(lanternColor, 0.18 * earn)
+  glow.strokeStyle = css(lanternColor, 0.2 * earn)
   glow.lineWidth = Math.max(1, frame.scale * 0.3)
   glow.setLineDash([frame.scale * 1.2, frame.scale * 1.6])
   glow.lineDashOffset = -frame.view.time * frame.scale * 8
@@ -292,4 +398,75 @@ export function drawTension(frame: Frame, state: BallastState, distance: number)
   glow.stroke()
   glow.setLineDash([])
   glow.restore()
+}
+
+/**
+ * Stopping-path diagram shown during the quiet 1.15 s death beat.
+ *
+ * Shows the bell at impact, the stone edge it struck, and the dashed braking
+ * arc of its lateral momentum so the player sees *why* they hit and what to
+ * adjust on the next run.
+ */
+export function drawDeathDiagnostic(frame: Frame, state: BallastState): void {
+  const death = state.death
+  if (state.alive || !death) return
+
+  const { ctx, view } = frame
+  const since = Math.max(0, view.time - view.deathTime)
+  const reveal = clamp(since / 0.22, 0, 1)
+  const x = sx(frame, death.x)
+  const y = frame.anchorY
+  const r = PLAYER_RADIUS * frame.scale * BODY_SCALE
+
+  // Impact marker on the stone contact edge.
+  const hitDir = death.hitSide === 'left' ? -1 : 1
+  const impactX = x + hitDir * PLAYER_RADIUS * frame.scale
+
+  ctx.save()
+  // Ghosted bell silhouette where it struck.
+  ctx.translate(x, y)
+  ctx.rotate(view.bank * 0.52)
+  bellPath(ctx, r)
+  ctx.fillStyle = 'rgba(20, 32, 38, 0.55)'
+  ctx.fill()
+  ctx.strokeStyle = css(LANTERN_HOT, 0.72)
+  ctx.lineWidth = Math.max(1.4, r * 0.14)
+  ctx.stroke()
+  ctx.restore()
+
+  // Dashed braking arc showing lateral drift momentum from impact toward stoppingX.
+  const stopX = sx(frame, death.stoppingX)
+  const driftPx = stopX - x
+  if (Math.abs(driftPx) > r * 0.6) {
+    const endX = x + driftPx * reveal
+    const brakingTime = Math.abs(death.vx) / Math.max(1, death.gravity)
+    const dropPx = Math.min(frame.height * 0.24, state.sinkSpeed * brakingTime * frame.scale * reveal)
+
+    ctx.save()
+    ctx.strokeStyle = css(LANTERN_HOT, 0.85)
+    ctx.lineWidth = Math.max(1.8, frame.scale * 0.48)
+    ctx.setLineDash([frame.scale * 1.6, frame.scale * 1.4])
+    ctx.beginPath()
+    ctx.moveTo(x, y)
+    ctx.quadraticCurveTo(x + (endX - x) * 0.68, y + dropPx * 0.35, endX, y + dropPx)
+    ctx.stroke()
+    ctx.setLineDash([])
+
+    // Stopping point bead at the end of the projected drift.
+    ctx.fillStyle = css(WARM_WHITE, 0.9)
+    ctx.beginPath()
+    ctx.arc(endX, y + dropPx, Math.max(3, frame.scale * 0.95), 0, Math.PI * 2)
+    ctx.fill()
+    ctx.restore()
+  }
+
+  // Impact ring flare right where bell met masonry.
+  ctx.save()
+  const ringR = r * (0.9 + reveal * 1.15)
+  ctx.strokeStyle = css(EMBER, (1 - reveal * 0.35) * 0.9)
+  ctx.lineWidth = Math.max(1.6, frame.scale * 0.45)
+  ctx.beginPath()
+  ctx.arc(impactX, y, ringR, 0, Math.PI * 2)
+  ctx.stroke()
+  ctx.restore()
 }

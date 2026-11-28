@@ -109,8 +109,8 @@ export function drawCaustics(frame: Frame): void {
   ctx.globalCompositeOperation = 'lighter'
   ctx.lineCap = 'round'
 
-  const bands = 14
-  const spacing = frame.height / 6
+  const bands = 10
+  const spacing = frame.height / 5
   for (let i = 0; i < bands; i++) {
     const phase = i * 1.7
     const y = ((i * spacing - drift * 0.6) % (frame.height + spacing * 2) + frame.height + spacing * 2)
@@ -238,18 +238,49 @@ export function drawSurface(frame: Frame): void {
   ctx.restore()
 }
 
+let vignetteCache: { canvas: HTMLCanvasElement; w: number; h: number } | undefined
+
+function getVignetteCanvas(width: number, height: number): HTMLCanvasElement {
+  const cw = Math.max(64, Math.ceil(width * 0.25))
+  const ch = Math.max(64, Math.ceil(height * 0.25))
+  if (vignetteCache && vignetteCache.w === cw && vignetteCache.h === ch) {
+    return vignetteCache.canvas
+  }
+  const canvas = document.createElement('canvas')
+  canvas.width = cw
+  canvas.height = ch
+  const vctx = canvas.getContext('2d')
+  if (vctx) {
+    const gradient = vctx.createRadialGradient(
+      cw / 2, ch * 0.42, ch * 0.18,
+      cw / 2, ch * 0.5, ch * 0.82,
+    )
+    gradient.addColorStop(0, 'rgba(0,0,0,0)')
+    gradient.addColorStop(0.6, 'rgba(0,0,0,0.22)')
+    gradient.addColorStop(1, 'rgba(0,0,0,0.72)')
+    vctx.fillStyle = gradient
+    vctx.fillRect(0, 0, cw, ch)
+
+    // Soft bottom grounding scrim so bottom-edge touch prompts remain legible
+    // even against the sunlit water near the surface.
+    const foot = vctx.createLinearGradient(0, ch * 0.84, 0, ch)
+    foot.addColorStop(0, 'rgba(2,8,12,0)')
+    foot.addColorStop(1, 'rgba(2,8,12,0.52)')
+    vctx.fillStyle = foot
+    vctx.fillRect(0, ch * 0.84, cw, ch * 0.16)
+  }
+  vignetteCache = { canvas, w: cw, h: ch }
+  return canvas
+}
+
 /** Pressure at the edges of the frame. Warms as the multiplier climbs. */
 export function drawVignette(frame: Frame): void {
   const { ctx, palette, view } = frame
-  const gradient = ctx.createRadialGradient(
-    frame.width / 2, frame.height * 0.42, frame.height * 0.18,
-    frame.width / 2, frame.height * 0.5, frame.height * 0.82,
-  )
-  gradient.addColorStop(0, 'rgba(0,0,0,0)')
-  gradient.addColorStop(0.6, `rgba(0,0,0,${0.16 + palette.depthFraction * 0.14})`)
-  gradient.addColorStop(1, `rgba(0,0,0,${0.62 + palette.depthFraction * 0.2})`)
-  ctx.fillStyle = gradient
-  ctx.fillRect(0, 0, frame.width, frame.height)
+  const cached = getVignetteCanvas(frame.width, frame.height)
+  ctx.save()
+  ctx.globalAlpha = 0.86 + palette.depthFraction * 0.2
+  ctx.drawImage(cached, 0, 0, frame.width, frame.height)
+  ctx.restore()
 
   const warm = view.earn * 0.5 + view.heat * 0.5
   if (warm > 0.02) {
@@ -269,46 +300,44 @@ export function drawVignette(frame: Frame): void {
 
 export interface GrainTexture {
   canvas: HTMLCanvasElement
+  pattern: CanvasPattern | null
   size: number
 }
 
 /**
- * Suspended particulate, baked once.
+ * Suspended particulate, baked once as a low-alpha pattern.
  *
- * Real water is never clean, and a perfectly smooth gradient is the single
- * clearest tell that a scene was drawn rather than photographed. It also breaks
- * up banding in the long depth ramp for free.
+ * Pre-baking alpha into the tile lets `drawGrain` use a single `source-over`
+ * pattern fill instead of tiling with `overlay` across millions of 3x pixels.
  */
 export function createGrain(rng: Rng, size = 128): GrainTexture {
   const canvas = document.createElement('canvas')
   canvas.width = size
   canvas.height = size
   const ctx = canvas.getContext('2d')
-  if (!ctx) return { canvas, size }
+  if (!ctx) return { canvas, pattern: null, size }
   const image = ctx.createImageData(size, size)
   for (let i = 0; i < image.data.length; i += 4) {
-    const v = 110 + Math.floor(rng.next() * 36)
+    const bright = rng.next() > 0.5
+    const v = bright ? 220 : 12
     image.data[i] = v
     image.data[i + 1] = v
     image.data[i + 2] = v
-    image.data[i + 3] = 255
+    image.data[i + 3] = Math.floor(rng.next() * 11)
   }
   ctx.putImageData(image, 0, 0)
-  return { canvas, size }
+  return { canvas, pattern: ctx.createPattern(canvas, 'repeat'), size }
 }
 
 export function drawGrain(frame: Frame, grain: GrainTexture): void {
+  if (!grain.pattern) return
   const { ctx, view } = frame
   const offsetX = -Math.floor(((view.time * 61) % grain.size))
   const offsetY = -Math.floor(((view.time * 97) % grain.size))
   ctx.save()
-  ctx.globalCompositeOperation = 'overlay'
-  ctx.globalAlpha = 0.055
-  for (let x = offsetX; x < frame.width; x += grain.size) {
-    for (let y = offsetY; y < frame.height; y += grain.size) {
-      ctx.drawImage(grain.canvas, x, y)
-    }
-  }
+  ctx.translate(offsetX, offsetY)
+  ctx.fillStyle = grain.pattern
+  ctx.fillRect(-offsetX, -offsetY, frame.width, frame.height)
   ctx.restore()
 }
 

@@ -1,39 +1,96 @@
 import { describe, it, expect } from 'vitest'
 import { createRng } from '../lib/prng.ts'
 import {
+  ARCH_UNLOCK_DEPTH,
+  BASE_LATERAL_GRAVITY,
   DOUBLE_FLIP_WINDOW,
+  EARLY_MIN_REACH,
   LATERAL_GRAVITY,
   MAX_SAME_WALL_RUN,
-  MAX_SINK_SPEED,
   OBSTACLE_SPACING,
+  OPENING_DEPTH,
   PLAYER_RADIUS,
   PROXIMITY_BAND,
   SHAFT_WIDTH,
   SHOULDER_ABOVE,
   SHOULDER_BELOW,
+  SHRINE_UNLOCK_DEPTH,
   createState,
   distanceToStone,
   effectiveMultiplier,
   generateTo,
+  lateralGravityAt,
+  maxSinkSpeedAt,
+  obstacleChannel,
   reachAt,
   step,
+  summaryFor,
   type BallastState,
+  type Obstacle,
 } from '../games/ballast/simulation.ts'
 
 const DT = 1 / 120
+
+/** Helper that starts a run already released from the surface hold. */
+function liveState(seed: number): BallastState {
+  return createState(createRng(seed), { holding: false })
+}
 
 describe('BALLAST generation', () => {
   it('is deterministic for a seed', () => {
     const a = createState(createRng(5))
     const b = createState(createRng(5))
     expect(a.obstacles).toEqual(b.obstacles)
+    expect(a.shrines).toEqual(b.shrines)
+  })
+
+  it('ramps difficulty gently over the opening 500m then reaches full strength', () => {
+    expect(lateralGravityAt(0)).toBe(BASE_LATERAL_GRAVITY)
+    expect(lateralGravityAt(0)).toBeLessThan(LATERAL_GRAVITY)
+    expect(lateralGravityAt(OPENING_DEPTH)).toBe(LATERAL_GRAVITY)
+
+    const earlyReaches: number[] = []
+    const deepReaches: number[] = []
+    for (let seed = 0; seed < 20; seed++) {
+      const state = liveState(seed)
+      generateTo(state, 2000, createRng(seed + 1))
+      for (const obstacle of state.obstacles) {
+        if (obstacle.kind !== 'tooth') continue
+        if (obstacle.depth < 180) earlyReaches.push(obstacle.reach)
+        if (obstacle.depth >= OPENING_DEPTH) deepReaches.push(obstacle.reach)
+      }
+    }
+    const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length
+    expect(mean(earlyReaches)).toBeGreaterThanOrEqual(EARLY_MIN_REACH)
+    expect(mean(earlyReaches)).toBeLessThan(48)
+    expect(mean(deepReaches)).toBeGreaterThan(54)
+  })
+
+  it('introduces pointed arches and votive shrines as depth grows', () => {
+    let arches = 0
+    let shrines = 0
+    for (let seed = 0; seed < 12; seed++) {
+      const state = liveState(seed)
+      generateTo(state, 2000, createRng(seed + 4))
+      for (const o of state.obstacles) {
+        if (o.kind === 'arch') {
+          expect(o.depth).toBeGreaterThanOrEqual(ARCH_UNLOCK_DEPTH)
+          expect(o.oppositeReach ?? 0).toBeGreaterThan(0)
+          arches += 1
+        }
+      }
+      for (const s of state.shrines) {
+        expect(s.depth).toBeGreaterThanOrEqual(SHRINE_UNLOCK_DEPTH - 5)
+        shrines += 1
+      }
+    }
+    expect(arches).toBeGreaterThan(20)
+    expect(shrines).toBeGreaterThan(20)
   })
 
   it('never lets one wall run clear for too long', () => {
-    // Without this guard a long clear stretch becomes a risk-free multiplier
-    // farm, which is the degenerate strategy the rules work hardest to prevent.
     for (let seed = 0; seed < 25; seed++) {
-      const state = createState(createRng(seed))
+      const state = liveState(seed)
       generateTo(state, 6000, createRng(seed + 1))
       const sorted = [...state.obstacles].sort((a, b) => a.depth - b.depth)
       let run = 0
@@ -47,35 +104,37 @@ describe('BALLAST generation', () => {
   })
 
   it('keeps every gap reachable from the previous one', () => {
-    // Consecutive teeth on opposite walls force a crossing. The player must be
-    // able to cover it in the time between them, or the death is the
-    // generator's fault rather than the player's timing.
     for (let seed = 0; seed < 25; seed++) {
-      const state = createState(createRng(seed))
+      const state = liveState(seed)
       generateTo(state, 6000, createRng(seed + 2))
       const sorted = [...state.obstacles].sort((a, b) => a.depth - b.depth)
 
       for (let i = 1; i < sorted.length; i++) {
         const previous = sorted[i - 1]!
         const current = sorted[i]!
-        if (previous.side === current.side) continue
+        const prevChan = obstacleChannel(previous)
+        const currChan = obstacleChannel(current)
 
-        const crossing = previous.reach + current.reach - SHAFT_WIDTH + PLAYER_RADIUS * 2
+        const shiftRight = (currChan.left + PLAYER_RADIUS) - (prevChan.right - PLAYER_RADIUS)
+        const shiftLeft = (prevChan.left + PLAYER_RADIUS) - (currChan.right - PLAYER_RADIUS)
+        const crossing = Math.max(shiftRight, shiftLeft)
         if (crossing <= 0) continue
 
-        const timeAvailable = (current.depth - previous.depth) / MAX_SINK_SPEED
+        const g = lateralGravityAt(previous.depth)
+        const timeAvailable = (current.depth - previous.depth) / maxSinkSpeedAt(current.depth)
         // Conservative: assume the player starts the crossing from rest.
-        const reachable = 0.5 * LATERAL_GRAVITY * timeAvailable * timeAvailable
+        const reachable = 0.5 * g * timeAvailable * timeAvailable
         expect(reachable).toBeGreaterThan(crossing)
       }
     }
   })
 
-  it('teeth reach past the centre so the middle is never a free ride', () => {
+  it('deep teeth reach past the centre so the middle is never a free ride', () => {
     for (let seed = 0; seed < 25; seed++) {
-      const state = createState(createRng(seed))
+      const state = liveState(seed)
       generateTo(state, 6000, createRng(seed + 3))
       for (const obstacle of state.obstacles) {
+        if (obstacle.kind !== 'tooth' || obstacle.depth < OPENING_DEPTH) continue
         expect(obstacle.reach).toBeGreaterThan(SHAFT_WIDTH / 2 + PLAYER_RADIUS)
       }
     }
@@ -83,17 +142,17 @@ describe('BALLAST generation', () => {
 
   it('keeps a survivable channel at every depth', () => {
     for (let seed = 0; seed < 25; seed++) {
-      const state = createState(createRng(seed))
+      const state = liveState(seed)
       generateTo(state, 6000, createRng(seed + 2))
       for (const obstacle of state.obstacles) {
-        // A single tooth must never span more than the shaft minus room to pass.
-        expect(obstacle.reach).toBeLessThan(SHAFT_WIDTH - PLAYER_RADIUS * 2 - 8)
+        const channel = obstacleChannel(obstacle)
+        expect(channel.right - channel.left).toBeGreaterThan(PLAYER_RADIUS * 2 + 16)
       }
     }
   })
 
   it('spaces obstacles apart', () => {
-    const state = createState(createRng(9))
+    const state = liveState(9)
     generateTo(state, 4000, createRng(10))
     const sorted = [...state.obstacles].sort((a, b) => a.depth - b.depth)
     for (let i = 1; i < sorted.length; i++) {
@@ -102,7 +161,7 @@ describe('BALLAST generation', () => {
   })
 
   it('generates ahead of the player as the run continues', () => {
-    const state = createState(createRng(11))
+    const state = liveState(11)
     const initial = state.generatedTo
     const rng = createRng(12)
     for (let i = 0; i < 2000; i++) step(state, { flip: i % 60 === 0 }, DT, rng)
@@ -110,9 +169,34 @@ describe('BALLAST generation', () => {
   })
 })
 
-describe('BALLAST physics', () => {
-  it('gravity accelerates laterally rather than teleporting', () => {
+describe('BALLAST start hold and physics', () => {
+  it('holds at the surface until the first flip input releases it', () => {
     const state = createState(createRng(1))
+    const rng = createRng(1)
+    expect(state.holding).toBe(true)
+    const initialPull = state.pull
+
+    // Sitting idle for two full seconds never moves or kills the bell.
+    for (let i = 0; i < 240; i++) {
+      step(state, { flip: false }, DT, rng)
+    }
+    expect(state.holding).toBe(true)
+    expect(state.depth).toBe(0)
+    expect(state.x).toBe(SHAFT_WIDTH / 2)
+    expect(state.alive).toBe(true)
+
+    // The first tap releases the bell into the shown pull direction without
+    // counting as a reversal flip.
+    const released = step(state, { flip: true }, DT, rng)
+    expect(released.released).toBe(true)
+    expect(state.holding).toBe(false)
+    expect(state.pull).toBe(initialPull)
+    expect(state.flips).toBe(0)
+    expect(state.depth).toBeGreaterThan(0)
+  })
+
+  it('gravity accelerates laterally rather than teleporting', () => {
+    const state = liveState(1)
     state.pull = 'right'
     const rng = createRng(1)
     const speeds: number[] = []
@@ -125,7 +209,7 @@ describe('BALLAST physics', () => {
   })
 
   it('crossing the shaft takes a measurable, tuned time', () => {
-    const state = createState(createRng(2))
+    const state = liveState(2)
     state.x = SHAFT_WIDTH / 2
     state.vx = 0
     state.pull = 'right'
@@ -136,13 +220,12 @@ describe('BALLAST physics', () => {
       elapsed += DT
       if (state.x > SHAFT_WIDTH - PROXIMITY_BAND) break
     }
-    // Long enough that a late flip is fatal, short enough to stay tense.
     expect(elapsed).toBeGreaterThan(0.2)
     expect(elapsed).toBeLessThan(3)
   })
 
   it('a flip reverses the pull', () => {
-    const state = createState(createRng(3))
+    const state = liveState(3)
     const before = state.pull
     step(state, { flip: true }, DT, createRng(1))
     expect(state.pull).not.toBe(before)
@@ -150,7 +233,7 @@ describe('BALLAST physics', () => {
   })
 
   it('sink speed rises with depth and is capped', () => {
-    const state = createState(createRng(4))
+    const state = liveState(4)
     const initial = state.sinkSpeed
     const rng = createRng(4)
     for (let i = 0; i < 4000 && state.alive; i++) step(state, { flip: i % 45 === 0 }, DT, rng)
@@ -158,16 +241,31 @@ describe('BALLAST physics', () => {
     expect(state.sinkSpeed).toBeLessThanOrEqual(62)
   })
 
-  it('contact with stone ends the run', () => {
-    const state = createState(createRng(6))
+  it('contact with stone ends the run and records a specific death diagnosis', () => {
+    const state = liveState(6)
     state.x = PLAYER_RADIUS - 1
+    state.pull = 'right'
+    state.vx = -30
     const events = step(state, { flip: false }, DT, createRng(1))
     expect(events.died).toBe(true)
     expect(state.alive).toBe(false)
+    expect(state.death?.cause).toBe('wall_late_flip')
+    expect(summaryFor(state)).toMatch(/Flipped too late/i)
+  })
+
+  it('diagnoses riding too tight separately from late flips', () => {
+    const state = liveState(6)
+    state.multiplier = 4
+    state.x = PLAYER_RADIUS - 0.5
+    state.vx = -8
+    state.pull = 'left'
+    step(state, { flip: false }, DT, createRng(1))
+    expect(state.death?.cause).toBe('rode_too_tight')
+    expect(summaryFor(state)).toMatch(/Rode too tight/i)
   })
 
   it('does not simulate once the run is over', () => {
-    const state = createState(createRng(7))
+    const state = liveState(7)
     state.x = -5
     step(state, { flip: false }, DT, createRng(1))
     const frozen = JSON.stringify(state)
@@ -177,7 +275,7 @@ describe('BALLAST physics', () => {
 
   it('is deterministic for identical seeds and inputs', () => {
     const play = () => {
-      const state = createState(createRng(8))
+      const state = liveState(8)
       const rng = createRng(8)
       for (let i = 0; i < 2000; i++) step(state, { flip: i % 50 === 0 }, DT, rng)
       return JSON.stringify(state)
@@ -186,8 +284,8 @@ describe('BALLAST physics', () => {
   })
 })
 
-describe('BALLAST tooth profile', () => {
-  const tooth = { depth: 500, side: 'left' as const, reach: 58, height: 18 }
+describe('BALLAST tooth, arch and shrine mechanics', () => {
+  const tooth: Obstacle = { depth: 500, side: 'left', reach: 58, height: 18, kind: 'tooth' }
 
   it('is at full reach across the middle of the tooth', () => {
     expect(reachAt(tooth, 500)).toBe(58)
@@ -196,8 +294,6 @@ describe('BALLAST tooth profile', () => {
   })
 
   it('returns to the wall at both ends', () => {
-    // A tooth that did not close on the wall would leave a sliver of stone
-    // hanging in open water, which is the kind of death nobody can read.
     expect(reachAt(tooth, 500 - tooth.height)).toBe(0)
     expect(reachAt(tooth, 500 + tooth.height)).toBe(0)
     expect(reachAt(tooth, 500 + tooth.height * 2)).toBe(0)
@@ -213,33 +309,61 @@ describe('BALLAST tooth profile', () => {
   })
 
   it('sweeps back further above than below', () => {
-    // The long upper sweep and compact lower haunch are what make the form read
-    // as an arch springing out of the wall rather than a shelf bolted to it.
     const above = reachAt(tooth, 500 - tooth.height * 0.5)
     const below = reachAt(tooth, 500 + tooth.height * 0.5)
     expect(above).toBeLessThan(below)
   })
 
   it('collision follows the drawn profile, not a bounding box', () => {
-    // The player threading the shoulder of a tooth must actually survive there,
-    // or the silhouette is lying about where the stone is.
-    const state = createState(createRng(40))
+    const state = liveState(40)
     state.obstacles = [{ ...tooth }]
     state.depth = 500 + tooth.height * 0.92
-    // Well inside the tooth's full reach, but past where it has tapered away.
     state.x = tooth.reach - 10
     expect(distanceToStone(state)).toBeGreaterThan(0)
 
     state.depth = 500
     expect(distanceToStone(state)).toBeLessThan(0)
   })
+
+  it('arches check both opposing piers honestly', () => {
+    const state = liveState(41)
+    state.obstacles = [{
+      depth: 500, side: 'left', reach: 42, oppositeReach: 28, height: 16, kind: 'arch',
+    }]
+    state.depth = 500
+    // Centre of gap [42, 72] is 57 -> safe.
+    state.x = 57
+    expect(distanceToStone(state)).toBeGreaterThan(0)
+    // Clipping the opposite (right) pier at x = 72 -> contact.
+    state.x = 71
+    expect(distanceToStone(state)).toBeLessThan(0)
+  })
+
+  it('claiming a votive censer shrine awards bonus score and multiplier', () => {
+    const state = liveState(42)
+    state.obstacles = []
+    state.generatedTo = 1e9
+    state.depth = 298
+    state.x = 64
+    state.vx = 0
+    state.shrines = [{
+      x: 64, depth: 300, anchorX: 54, anchorDepth: 294, side: 'left', radius: 10, claimed: false,
+    }]
+    const beforeScore = state.score
+    const beforeMult = state.multiplier
+    const events = step(state, { flip: false }, DT, createRng(1))
+    expect(events.shrineClaimed).toBeDefined()
+    expect(state.shrinesClaimed).toBe(1)
+    expect(state.multiplier).toBeGreaterThan(beforeMult + 0.5)
+    expect(state.score).toBeGreaterThan(beforeScore + 100)
+  })
 })
 
 describe('BALLAST multiplier', () => {
   it('climbs only inside the proximity band', () => {
-    // Only the shaft walls, so the distances are unambiguous.
-    const centre = createState(createRng(20))
+    const centre = liveState(20)
     centre.obstacles = []
+    centre.shrines = []
     const rng = createRng(20)
     for (let i = 0; i < 200; i++) {
       centre.x = SHAFT_WIDTH / 2
@@ -249,8 +373,9 @@ describe('BALLAST multiplier', () => {
     }
     expect(centre.multiplier).toBeCloseTo(1, 3)
 
-    const rider = createState(createRng(20))
+    const rider = liveState(20)
     rider.obstacles = []
+    rider.shrines = []
     const rng2 = createRng(20)
     for (let i = 0; i < 200; i++) {
       rider.x = SHAFT_WIDTH - PLAYER_RADIUS - 2
@@ -263,14 +388,14 @@ describe('BALLAST multiplier', () => {
   })
 
   it('a flip resets the multiplier', () => {
-    const state = createState(createRng(21))
+    const state = liveState(21)
     state.multiplier = 9
     step(state, { flip: true }, DT, createRng(1))
     expect(state.multiplier).toBe(1)
   })
 
   it('a double flip inside the grace window preserves the multiplier', () => {
-    const state = createState(createRng(22))
+    const state = liveState(22)
     state.multiplier = 9
     const rng = createRng(1)
     step(state, { flip: true }, DT, rng)
@@ -281,7 +406,7 @@ describe('BALLAST multiplier', () => {
   })
 
   it('a second flip after the window does not restore the multiplier', () => {
-    const state = createState(createRng(23))
+    const state = liveState(23)
     state.multiplier = 9
     const rng = createRng(1)
     step(state, { flip: true }, DT, rng)
@@ -294,18 +419,17 @@ describe('BALLAST multiplier', () => {
   })
 
   it('has diminishing returns above the soft cap', () => {
-    const state = createState(createRng(24))
+    const state = liveState(24)
     state.multiplier = 8
     const atCap = effectiveMultiplier(state)
     state.multiplier = 16
     const doubled = effectiveMultiplier(state)
     expect(doubled).toBeGreaterThan(atCap)
-    // Doubling the raw multiplier must not double the effective one.
     expect(doubled).toBeLessThan(atCap * 2)
   })
 
   it('records where the best multiplier broke', () => {
-    const state = createState(createRng(25))
+    const state = liveState(25)
     state.multiplier = 7
     state.depth = 420
     step(state, { flip: true }, DT, createRng(1))
@@ -314,25 +438,12 @@ describe('BALLAST multiplier', () => {
   })
 })
 
-/**
- * Scripted policies, run headless. The brief's central risk is that one of these
- * turns out to be strictly dominant, and none of them will show up while playing
- * the game the way it was intended to be played.
- *
- * Every policy navigates the slalom and every policy has human limits — a
- * reaction delay and imprecise position sense. Both matter: a policy without
- * lookahead only proves a blind player dies, and a policy with perfect
- * execution shows no risk in skimming the stone, which makes the tightest line
- * dominate for reasons no player would recognise.
- */
 type Pilot = (state: BallastState, dt: number) => boolean
 
-/** The next tooth the player has to clear. */
-function nextObstacle(state: BallastState) {
-  let next: { depth: number; side: 'left' | 'right'; reach: number; height: number } | undefined
+/** The next obstacle the player has to clear. */
+function nextObstacle(state: BallastState): Obstacle | undefined {
+  let next: Obstacle | undefined
   for (const obstacle of state.obstacles) {
-    // Stay on the safe side until the tooth is fully behind us — switching
-    // while still level with it steers straight through the stone.
     if (obstacle.depth + obstacle.height < state.depth) continue
     if (!next || obstacle.depth < next.depth) next = obstacle
   }
@@ -340,9 +451,9 @@ function nextObstacle(state: BallastState) {
 }
 
 /**
- * Hold a line `margin` metres past the tip of the next tooth. A small margin
- * skims the stone for maximum earning with no room for error; a large one is
- * safe but earns almost nothing.
+ * Hold a line `margin` metres past the tip of the next tooth (or biased inside
+ * an arch channel). A small margin skims the stone for maximum earning with no
+ * room for error; a large one is safe but earns almost nothing.
  */
 function makePilot(margin: number, seed: number): Pilot {
   const noise = createRng(seed + 5000)
@@ -356,15 +467,28 @@ function makePilot(margin: number, seed: number): Pilot {
     sinceDecision = 0
 
     const next = nextObstacle(state)
-    const target = !next
-      ? SHAFT_WIDTH / 2
-      : next.side === 'left'
-        ? Math.min(SHAFT_WIDTH - PLAYER_RADIUS, next.reach + PLAYER_RADIUS + margin)
-        : Math.max(PLAYER_RADIUS, SHAFT_WIDTH - next.reach - PLAYER_RADIUS - margin)
+    let target = SHAFT_WIDTH / 2
+    if (next) {
+      const chan = obstacleChannel(next)
+      if (next.kind === 'arch') {
+        const safeLeft = chan.left + PLAYER_RADIUS
+        const safeRight = chan.right - PLAYER_RADIUS
+        const mid = (safeLeft + safeRight) / 2
+        // Bold pilots hug the closer pier; timid pilots aim straight down the centre.
+        target = next.side === 'left'
+          ? Math.min(mid, safeLeft + margin)
+          : Math.max(mid, safeRight - margin)
+      } else {
+        target = next.side === 'left'
+          ? Math.min(SHAFT_WIDTH - PLAYER_RADIUS, chan.left + PLAYER_RADIUS + margin)
+          : Math.max(PLAYER_RADIUS, chan.right - PLAYER_RADIUS - margin)
+      }
+    }
 
+    const g = lateralGravityAt(state.depth)
     const perceivedX = state.x + noise.range(-SLOPPINESS, SLOPPINESS)
     const stopping = perceivedX
-      + Math.sign(state.vx) * (state.vx * state.vx) / (2 * LATERAL_GRAVITY)
+      + Math.sign(state.vx) * (state.vx * state.vx) / (2 * g)
 
     return (state.pull === 'right' && stopping > target)
       || (state.pull === 'left' && stopping < target)
@@ -380,6 +504,12 @@ function centrePilot(): Pilot {
   }
 }
 
+/** Random tapping pilot — should lose handily to intentional play. */
+function randomPilot(seed: number): Pilot {
+  const rng = createRng(seed + 9000)
+  return (_state, dt) => rng.chance(dt * 2.2)
+}
+
 const MARGINS = {
   reckless: 2,
   greedy: 5,
@@ -390,7 +520,7 @@ const MARGINS = {
 
 function playMargin(margin: number, seed: number, maxSeconds = 90): BallastState {
   const rng = createRng(seed)
-  const state = createState(rng)
+  const state = createState(rng, { holding: false })
   const pilot = makePilot(margin, seed)
   const frames = Math.round(maxSeconds / DT)
   for (let frame = 0; frame < frames && state.alive; frame++) {
@@ -401,7 +531,7 @@ function playMargin(margin: number, seed: number, maxSeconds = 90): BallastState
 
 function playPilot(pilot: Pilot, seed: number, maxSeconds = 90): BallastState {
   const rng = createRng(seed)
-  const state = createState(rng)
+  const state = createState(rng, { holding: false })
   const frames = Math.round(maxSeconds / DT)
   for (let frame = 0; frame < frames && state.alive; frame++) {
     step(state, { flip: pilot(state, DT) }, DT, rng)
@@ -419,8 +549,6 @@ function averageMarginScore(margin: number): number {
 
 describe('BALLAST balance — no policy may dominate', () => {
   it('ignoring the slalom to sit in the centre scores almost nothing', () => {
-    // If safe centre play pays, the proximity multiplier is not doing its job
-    // and the level geometry is handing out a free ride.
     let centreTotal = 0
     for (let seed = 0; seed < SEEDS; seed++) {
       centreTotal += playPilot(centrePilot(), seed).score
@@ -430,23 +558,25 @@ describe('BALLAST balance — no policy may dominate', () => {
   })
 
   it('has an interior optimum — neither extreme wins', () => {
-    // The recklessly tight line dies before it can bank anything, and the timid
-    // line never enters the earning band. A balanced margin must beat both, or
-    // one of them is a dominant strategy.
     const balanced = averageMarginScore(MARGINS.balanced)
     expect(balanced).toBeGreaterThan(averageMarginScore(MARGINS.reckless))
     expect(balanced).toBeGreaterThan(averageMarginScore(MARGINS.timid))
   })
 
   it('leaning greedy pays better than playing it safe', () => {
-    // The whole game is "the stone is where the money is". If caution won,
-    // there would be no reason to ever approach the masonry.
     expect(averageMarginScore(MARGINS.greedy))
       .toBeGreaterThan(averageMarginScore(MARGINS.cautious))
   })
 
+  it('beats random tapping decisively', () => {
+    let randomTotal = 0
+    for (let seed = 0; seed < SEEDS; seed++) {
+      randomTotal += playPilot(randomPilot(seed), seed).score
+    }
+    expect(averageMarginScore(MARGINS.balanced)).toBeGreaterThan((randomTotal / SEEDS) * 3)
+  })
+
   it('high-frequency flipping scores worse than a committed line', () => {
-    // If micro-flipping wins, the multiplier reset is too cheap.
     let microTotal = 0
     for (let seed = 0; seed < SEEDS; seed++) {
       const base = makePilot(MARGINS.balanced, seed)
@@ -461,7 +591,6 @@ describe('BALLAST balance — no policy may dominate', () => {
   })
 
   it('always double-flipping does not beat using it sparingly', () => {
-    // If it wins, the grace window is too generous and needs shortening.
     let doubleTotal = 0
     for (let seed = 0; seed < SEEDS; seed++) {
       const base = makePilot(MARGINS.balanced, seed)
