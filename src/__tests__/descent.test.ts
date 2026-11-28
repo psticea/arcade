@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import { createRng } from '../lib/prng.ts'
 import {
+  BEACON_FUEL,
+  BEACON_POINTS,
   CEILING_SAFE_SPEED,
   FUEL_CAPACITY,
   GRAVITY,
@@ -26,6 +28,7 @@ import {
   WORLD_WIDTH,
   approachQuality,
   altitude,
+  biomeFor,
   createState,
   createTerrain,
   groundUnderLegs,
@@ -761,5 +764,79 @@ describe('DESCENT feedback', () => {  it('approach quality falls as speed rises'
     expect(normaliseAngle(Math.PI * 2)).toBeCloseTo(0, 6)
     expect(normaliseAngle(Math.PI * 2.5)).toBeCloseTo(Math.PI * 0.5, 6)
     expect(normaliseAngle(-Math.PI * 2.5)).toBeCloseTo(-Math.PI * 0.5, 6)
+  })
+})
+
+describe('DESCENT biomes, updrafts and survey cores', () => {
+  it('progresses through distinct cavern biomes as depth increases', () => {
+    expect(biomeFor(0)).toBe('grotto')
+    expect(biomeFor(1)).toBe('crystal')
+    expect(biomeFor(2)).toBe('cistern')
+    expect(biomeFor(3)).toBe('hollow')
+    expect(biomeFor(4)).toBe('magma')
+    expect(biomeFor(5)).toBe('crystal')
+  })
+
+  it('aligns the opening grotto drop directly over a wide central x1 depot', () => {
+    for (let seed = 0; seed < 20; seed++) {
+      const state = createState(createRng(seed), seed)
+      const depot = state.terrain.pads.find((p) => p.multiplier === 1)!
+      expect(state.ship.x).toBeGreaterThan(depot.left + 2)
+      expect(state.ship.x).toBeLessThan(depot.right - 2)
+      expect(depot.right - depot.left).toBeGreaterThan(13)
+    }
+  })
+
+  it('places thermal updrafts clear of landing pads and provides gentle upward lift', () => {
+    let found = 0
+    for (let seed = 0; seed < 20; seed++) {
+      const terrain = createTerrain(createRng(seed), 2)
+      for (const updraft of terrain.updrafts) {
+        found += 1
+        for (const pad of terrain.pads) {
+          const gap = Math.max(pad.left - updraft.x, updraft.x - pad.right)
+          expect(gap).toBeGreaterThan(2)
+        }
+      }
+    }
+    expect(found).toBeGreaterThan(0)
+
+    const rng = createRng(4)
+    const state = released(createState(rng, 4))
+    nextCavern(state, rng)
+    released(state)
+    const updraft = state.terrain.updrafts[0]!
+    expect(updraft).toBeDefined()
+    state.ship.x = updraft.x
+    state.ship.y = (updraft.topY + updraft.bottomY) / 2
+    state.ship.vy = 0
+    const ev = step(state, IDLE, DT, rng)
+    expect(ev.inUpdraft).toBe(true)
+    // Lift counters most of gravity so fall acceleration is noticeably gentler.
+    expect(state.ship.vy).toBeLessThan(GRAVITY * DT * 0.5)
+  })
+
+  it('collects a floating survey core once for points and fuel', () => {
+    const rng = createRng(7)
+    const state = released(createState(rng, 7))
+    const beacon = state.terrain.beacon!
+    expect(beacon).toBeDefined()
+    state.fuel = 50
+    state.runMultiplier = 3
+    state.ship.x = beacon.x
+    state.ship.y = beacon.y
+    state.ship.vx = 0
+    state.ship.vy = 0
+
+    const first = step(state, IDLE, DT, rng)
+    expect(first.beaconCollected).toBeDefined()
+    expect(first.beaconCollected?.points).toBe(BEACON_POINTS * 3)
+    expect(first.beaconCollected?.fuel).toBeCloseTo(BEACON_FUEL, 5)
+    expect(state.score).toBe(BEACON_POINTS * 3)
+    expect(state.fuel).toBeCloseTo(50 + BEACON_FUEL, 5)
+
+    // Cannot be collected twice.
+    const second = step(state, IDLE, DT, rng)
+    expect(second.beaconCollected).toBeUndefined()
   })
 })

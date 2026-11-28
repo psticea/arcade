@@ -1,10 +1,16 @@
 import { renderParticles, type Juice } from '../../lib/juice.ts'
-import { createBloom, type Bloom } from '../../lib/bloom.ts'
-import { createLightMap, type LightMap } from '../../lib/lighting.ts'
 import { css } from '../../lib/colour.ts'
 import { FUEL_CAPACITY, normaliseAngle, type DescentState } from './simulation.ts'
 import { createCavernPalette, sampleCavernPalette } from './art/palette.ts'
-import { createCavernArt, drawAirborneDust, drawCavern, drawParallax, type CavernArt } from './art/cavern.ts'
+import {
+  createCavernArt,
+  drawAirborneDust,
+  drawCavern,
+  drawParallax,
+  drawSurveyBeacon,
+  drawUpdrafts,
+  type CavernArt,
+} from './art/cavern.ts'
 import { drawPads } from './art/pads.ts'
 import { drawLander } from './art/lander.ts'
 import {
@@ -16,26 +22,15 @@ import {
   drawVignette,
 } from './art/atmosphere.ts'
 import { inWorld, type DescentFrame, type WorldCamera } from './art/frame.ts'
+import {
+  createAdaptiveLightMap,
+  createFastBloom,
+  type AdaptiveLightMap,
+  type FastBloom,
+} from './art/post.ts'
 import type { DescentView } from './art/view.ts'
 
 export { createView, updateView, updateCamera, type Camera, type DescentView } from './art/view.ts'
-
-/**
- * DESCENT renderer.
- *
- * Three passes, composited in order:
- *
- * 1. **Scene** — the cave painted as if fully lit.
- * 2. **Light** — every lamp, beacon and seam accumulated from an ambient floor,
- *    then *multiplied* over the scene. This is what makes the cave dark: not a
- *    dark palette, but an absence of light, so the drone's own lamp is the
- *    reason anything is visible and where it points is a real decision.
- * 3. **Bloom** — emissive elements blurred and added back on top.
- *
- * All three share one world transform so a light never drifts off the thing
- * casting it. Screen-space text — pad worth, the landing result — goes on last
- * so it stays upright and crisp.
- */
 
 export interface RenderOptions {
   hardBurn: boolean
@@ -51,30 +46,33 @@ export interface RenderOptions {
 }
 
 interface Resources {
-  bloom: Bloom
-  light: LightMap
+  bloom: FastBloom
+  light: AdaptiveLightMap
   cavern: CavernArt
   width: number
   height: number
+  coarse: boolean
 }
 
 let resources: Resources | undefined
 
-function getResources(width: number, height: number): Resources {
+function getResources(width: number, height: number, coarse: boolean): Resources {
   if (!resources) {
     resources = {
-      bloom: createBloom(width, height),
-      light: createLightMap(width, height),
+      bloom: createFastBloom(width, height, coarse),
+      light: createAdaptiveLightMap(width, height, coarse),
       cavern: createCavernArt(),
       width,
       height,
+      coarse,
     }
   }
-  if (resources.width !== width || resources.height !== height) {
-    resources.bloom.resize(width, height)
-    resources.light.resize(width, height)
+  if (resources.width !== width || resources.height !== height || resources.coarse !== coarse) {
+    resources.bloom.resize(width, height, coarse)
+    resources.light.resize(width, height, coarse)
     resources.width = width
     resources.height = height
+    resources.coarse = coarse
   }
   return resources
 }
@@ -104,13 +102,6 @@ const frame: DescentFrame = {
   sideControls: false,
 }
 
-/**
- * Screen pixels per world unit for a shot.
- *
- * Whichever of the two fits is tighter wins. Scaling by height alone — as this
- * used to — crops an 80-unit cave to a 36-unit slit on a portrait phone, which
- * is exactly where the pads stop being visible and the choice stops existing.
- */
 export function shotScale(
   fitW: number,
   fitH: number,
@@ -129,10 +120,10 @@ export function render(
   height: number,
   options: RenderOptions,
 ): void {
-  const { bloom, light, cavern } = getResources(width, height)
+  const { bloom, light, cavern } = getResources(width, height, options.touch)
   const shot = view.camera
 
-  sampleCavernPalette(palette, state.cavern)
+  sampleCavernPalette(palette, state.cavern, state.terrain.biome)
   bloom.begin()
   light.begin(css(palette.ambient))
 
@@ -159,8 +150,6 @@ export function render(
   frame.insetBottom = options.insetBottom
   frame.sideControls = options.sideControls
 
-  // A banked camera means the visible world rectangle is the bounding box of
-  // the rotated screen, measured from wherever the look point is anchored.
   const cos = Math.cos(shot.angle)
   const sin = Math.sin(shot.angle)
   let left = Infinity
@@ -187,8 +176,10 @@ export function render(
 
   inWorld(frame, camera, () => {
     drawParallax(frame, cavern, state.terrain)
-    drawCavern(frame, state.terrain)
-    drawAirborneDust(frame)
+    drawUpdrafts(frame, state.terrain)
+    drawCavern(frame, cavern, state.terrain)
+    drawAirborneDust(frame, state.terrain)
+    drawSurveyBeacon(frame, state.terrain)
     drawPads(frame, state)
     drawDust(frame)
     drawLander(frame, state, options.hardBurn)
@@ -196,9 +187,6 @@ export function render(
   })
 
   light.composite(ctx, width, height)
-  // Haze goes on *after* the light pass: it is scattering between the camera
-  // and the rock, so multiplying it by the lamp would darken the very thing
-  // that is meant to lift the far distance out of black.
   drawHaze(frame)
   bloom.composite(ctx, width, height, 1)
 

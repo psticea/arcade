@@ -22,22 +22,28 @@ the same place Super Hexagon, Qix and Frogger get it.
 ## The games
 
 ### DESCENT — *no instruments*
-A survey drone landing in procedurally generated caverns, lit only by its own
-lamp. There is **no numeric readout in the world**: velocity is a vector line
-drawn from the hull, the pad under you glows green/amber/red by live approach
-quality, fuel is the length of the flame, and a radar-altimeter pip speeds up and
-changes pitch as you come down over a pad. Pad worth is the one thing written
-down, because choosing a pad is the decision the game turns on.
+An expedition survey drone landing in procedurally generated subterranean biomes
+(Sunlit Grotto, Crystal Vault, Sunken Cistern, Glow Hollow and Magma Rift), lit
+by its own lamp and biome atmosphere. There is **no numeric readout in the world**:
+velocity is a vector line drawn from the hull (shifting from dotted to solid
+double-chevron above safe speed), the pad under you signals live approach quality
+by colour *and* shape (solid + chevrons when good, dashed when fair, hazard
+stripes and warning strobes when too fast or tilted), fuel is the length of the
+flame, and a radar-altimeter pip speeds up and changes pitch as you come down
+over a pad. Pad worth is the one thing written down, because choosing a pad is
+the decision the game turns on.
 
 Each cavern opens on the whole cave with the drone holding station at the top;
-it drops on the first fresh press of a control (a finger still down from the last
-landing does not count), and a legend under the cave spells out each pad's worth
-and how much fuel it returns. In flight the camera follows the drone,
-zoomed by altitude and banked only slightly, and SURVEY pulls back to the whole
-cave again *and stops time* while held, so planning never costs altitude. Framing fits width *or* height, whichever is tighter, so a portrait
-phone sees the full cavern rather than a slit, and the shot stays clear of the
-HUD and the thumb controls; the controls' real height is measured, and a pad whose
-label would fall behind them gets an edge marker instead.
+it drops on the first fresh press of a control (keyboard, touch, or desktop
+click-and-drag to thrust and steer, right-click to survey), and a legend under
+the cave spells out each pad's worth and fuel return. Cavern 1 opens in a wide,
+welcoming Sunlit Grotto with an extra-wide ×1 depot right beneath the drop and a
+gentle approach cushion, while ×3 and ×8 still tempt on the flanks. Deeper
+caverns shuffle the pads, tighten clearance, and introduce thermal updrafts for
+free lift and floating survey cores (+250 × run mult, +5 fuel) that reward bold
+routes. In flight the camera follows the drone, zoomed by altitude and banked
+only slightly, and SURVEY pulls back to the whole cave again *and stops time*
+while held, so planning never costs altitude.
 
 Steering is rate-controlled: holding ◀/▶ leans the drone and letting go stops the
 turn, after which a gyro eases it back to level. The lean is capped, so a held

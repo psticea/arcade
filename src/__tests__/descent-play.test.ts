@@ -246,4 +246,56 @@ describe('DESCENT fuel clock', () => {
     }
     expect(mixedScore).toBeGreaterThan(safeScore * 1.5)
   })
+
+  it('welcomes beginners on Cavern 1 while escalating so random play fails deeper down', () => {
+    const idle: DescentInput = {
+      rotateLeft: false, rotateRight: false, thrust: false, survey: false, hardBurn: false,
+    }
+    let tapLands = 0
+    let randomC0Lands = 0
+    let randomC2Lands = 0
+
+    for (let seed = 0; seed < 40; seed++) {
+      // Casual rhythmic THRUST tapping (no steering) on Cavern 1.
+      const tapRng = createRng(seed)
+      const tapState = released(createState(tapRng, seed))
+      for (let i = 0; i < Math.round(30 / DT) && tapState.phase === 'flying'; i++) {
+        step(tapState, { ...idle, thrust: (i * DT) % 0.6 < 0.24 }, DT, tapRng)
+      }
+      if (tapState.phase === 'landed') tapLands += 1
+
+      // Random mashing on Cavern 1 vs Cavern 3.
+      for (const depth of [0, 2] as const) {
+        const rng = createRng(seed)
+        const bot = createRng(seed * 97 + 13)
+        const st = createState(rng, seed)
+        for (let c = 0; c < depth; c++) nextCavern(st, rng)
+        released(st)
+        let hold = 0
+        let cur = { ...idle }
+        for (let i = 0; i < Math.round(35 / DT) && st.phase === 'flying'; i++) {
+          hold -= DT
+          if (hold <= 0) {
+            hold = bot.range(0.12, 0.35)
+            cur = {
+              rotateLeft: bot.chance(0.18),
+              rotateRight: bot.chance(0.18),
+              thrust: bot.chance(0.42),
+              survey: false,
+              hardBurn: false,
+            }
+          }
+          step(st, cur, DT, rng)
+        }
+        if (st.phase === 'landed') {
+          if (depth === 0) randomC0Lands += 1
+          else randomC2Lands += 1
+        }
+      }
+    }
+
+    expect(tapLands).toBeGreaterThanOrEqual(35)
+    expect(randomC0Lands).toBeGreaterThan(0)
+    expect(randomC0Lands).toBeGreaterThan(randomC2Lands)
+  })
 })
