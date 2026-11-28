@@ -9,8 +9,11 @@ import {
 import { fitCanvas } from '../../lib/neon.ts'
 import { getAudio, type ToneSpec } from '../../lib/audio.ts'
 import { formatScore } from '../../lib/math.ts'
-import { NEST_COLS, POINTS, POND_ROW, clearBonus, createState, isRiver, step, type WaddleState } from './simulation.ts'
-import { addPopup, addRunaway, addSwimmer, computeLayout, createView, render, showBanner, updateView } from './renderer.ts'
+import {
+  NEST_COLS, POINTS, POND_ROW, buildSummary, clearBonus, createState, duckPosition, isRiver, step, themeBannerSub,
+  type BreakRecord, type WaddleState,
+} from './simulation.ts'
+import { addPopup, addRunaway, addSwimmer, computeLayout, createView, render, showBanner, showCoach, updateView } from './renderer.ts'
 import { burst } from './art/fx.ts'
 import { createGestures } from './gestures.ts'
 import * as P from './art/palette.ts'
@@ -44,7 +47,15 @@ const waddle: GameModule = {
     window.addEventListener('resize', onResize)
 
     const tile = () => computeLayout(size.width, size.height, touch).tile
-    const gestures = createGestures(canvas, tile)
+    const mamaPoint = () => {
+      const layout = computeLayout(size.width, size.height, touch)
+      const pos = duckPosition(state)
+      return {
+        x: layout.ox + (pos.x + 0.5) * layout.tile,
+        y: layout.oy + (pos.y + 0.58) * layout.tile,
+      }
+    }
+    const gestures = createGestures(canvas, tile, undefined, mamaPoint)
 
     const phrase = (notes: ToneSpec[], gap: number) => {
       notes.forEach((note, i) => {
@@ -119,16 +130,21 @@ const waddle: GameModule = {
       ], 0.2)
       emitter.emit('gameover', {
         score: state.score,
-        summary: state.stats.delivered > 0
-          ? `Mama brought ${state.stats.delivered} duckling${state.stats.delivered === 1 ? '' : 's'} home.`
-          : 'Mama never made it back to the pond.',
+        summary: buildSummary(state),
         stats: [
           { label: 'LEVEL', value: String(state.level) },
           { label: 'DUCKLINGS HOME', value: String(state.stats.delivered) },
-          { label: 'BIGGEST FAMILY', value: String(state.stats.biggestFamily) },
-          { label: 'RAN BACK', value: String(state.stats.lost) },
+          { label: 'BEST LINE', value: String(state.stats.biggestFamily) },
+          { label: 'LINE BREAKS', value: String(state.stats.breaks) },
         ],
       })
+    }
+
+    const breakCoachText = (b: BreakRecord): string => {
+      if (b.divingTurtle) return 'TURTLE DOVE UNDER THE LINE · HOP OFF WHEN ORANGE'
+      if (b.lineLength >= 4) return 'LONG LINE CAUGHT · TRY 2 OR 3 AT A TIME'
+      if (b.cause === 'car') return 'LINE BROKE ON THE ROAD · WAIT ON THE GRASS FOR A GAP'
+      return 'LINE SPLIT IN THE RIVER · WAIT FOR ALIGNED LOGS'
     }
 
     showBanner(view, 'LEVEL 1', 'BRING THE DUCKLINGS HOME', P.GOLD, 1.6)
@@ -155,7 +171,7 @@ const waddle: GameModule = {
         const fromX = state.duck.x
         const fromY = state.duck.y
         const events = step(state, {
-          dx: direction.dx, dy: direction.dy, turn, flap: input.pressed('space'),
+          dx: direction.dx, dy: direction.dy, turn, flap: input.pressed('space') || gestures.takeFlap(),
         }, dt, rng)
 
         if (events.hopped) {
@@ -176,23 +192,28 @@ const waddle: GameModule = {
           const n = p.family
           view.joy = 0.45
           phrase([1500, 1680].map((f) => ({ frequency: f + n * 180, endFrequency: f + 600 + n * 180, duration: 0.07, waveform: 'sine' as const, volume: 0.18 })), 0.07)
-          addPopup(view, p.x + 0.5, p.y + 1.1, n >= 2 ? `LINE OF ${n} ×${n * n}` : `+${formatScore(100 * state.level)}`, n >= 3 ? P.GOLD : '#ffffff', n >= 2 ? 0.9 : 0.75)
+          // Replace any still-fresh nest pickup popup so "LINE OF 2 ×4" never piles up against "+100".
+          if (n >= 2) view.popups = view.popups.filter((pop) => pop.y > 2.2)
+          addPopup(view, p.x + 0.5, p.y + 1.45, n >= 2 ? `LINE OF ${n} ×${n * n}` : `+${formatScore(100 * state.level)}`, n >= 3 ? P.GOLD : '#ffffff', n >= 2 ? 0.9 : 0.75, 0.35)
           burst(view.particles, 'spark', p.x + 0.5, p.y + 0.5, { count: 8, speed: [1, 2.4], life: [0.3, 0.6], size: [0.06, 0.1], colours: [P.GOLD, '#ffffff'] })
         }
         for (const a of events.arrived ?? []) {
           peep(a.count + 2, 0.22)
           audio.play({ frequency: 420, endFrequency: 220, duration: 0.08, waveform: 'sine', volume: 0.15 })
           addSwimmer(view, a.nest, a.x)
-          addPopup(view, a.x + 0.5, a.y - 0.1, String(a.count), P.GOLD, 0.8 + a.count * 0.08)
+          addPopup(view, a.x + 0.5, a.y - 0.5, String(a.count), P.GOLD, 0.8 + a.count * 0.08)
           burst(view.particles, 'drop', a.x + 0.5, a.y + 0.6, { count: 8, speed: [1, 2.2], life: [0.3, 0.55], size: [0.03, 0.06], colours: SPLASH, angle: -Math.PI / 2, spread: 2 })
         }
         const lost = events.lost ?? []
         for (const l of lost) {
           addRunaway(view, l.nest, l.x, l.y)
           if (!l.hit) continue
-          addPopup(view, l.x + 0.5, l.y, lost.length > 1 ? `PEEP! −${lost.length}` : 'PEEP!', P.CORAL, 0.75 + lost.length * 0.08)
+          // Float the break callouts away from Mama's surviving line so they never cover a "!" warning.
+          const awayDown = state.duck.y < l.y
+          const drift = awayDown ? 0.35 : -0.75
+          addPopup(view, l.x + 0.5, l.y + (awayDown ? 0.15 : -0.15), lost.length > 1 ? `PEEP! −${lost.length}` : 'PEEP!', P.CORAL, 0.75 + lost.length * 0.08, drift)
           const deducted = Math.min(bonusBefore, POINTS.clearBreakPenalty * state.level)
-          if (deducted > 0) addPopup(view, l.x + 0.5, l.y - 0.7, `BONUS −${formatScore(deducted)}`, '#ffffff', 0.75)
+          if (deducted > 0) addPopup(view, l.x + 0.5, l.y + (awayDown ? 0.9 : -0.9), `BONUS −${formatScore(deducted)}`, '#ffffff', 0.75, drift)
           audio.play({ frequency: 1900, endFrequency: 900, duration: 0.18, waveform: 'sine', volume: 0.2 })
           if (l.cause === 'car') audio.play({ frequency: 520, duration: 0.09, waveform: 'square', volume: 0.12 })
           burst(view.particles, l.cause === 'car' ? 'feather' : 'drop', l.x + 0.5, l.y + 0.5, {
@@ -201,6 +222,7 @@ const waddle: GameModule = {
           })
           juice.addTrauma(0.12 + lost.length * 0.04)
         }
+        if (events.breakInfo) showCoach(view, breakCoachText(events.breakInfo))
         // A chorus of falling peeps as the rest of the line scatters.
         if (lost.length > 1) {
           phrase(lost.slice(1).map((_, i) => ({ frequency: 1700 - i * 150, endFrequency: 1100 - i * 120, duration: 0.09, waveform: 'sine' as const, volume: 0.12 })), 0.06)
@@ -231,6 +253,7 @@ const waddle: GameModule = {
         }
         if (events.bumped) {
           const b = events.bumped
+          gestures.clear()
           view.sweptAway = b.cause === 'rapids'
           // A routine bump is a pratfall, not a tragedy; only the last one lingers.
           juice.addTrauma(b.final ? TRAUMA_CATASTROPHE : TRAUMA_SMALL)
@@ -250,6 +273,9 @@ const waddle: GameModule = {
             : b.scattered.length > 0 ? 'THE LITTLE ONES RAN BACK HOME'
               : `${state.lives} ${state.lives === 1 ? 'LIFE' : 'LIVES'} LEFT`
           showBanner(view, title, sub, P.CORAL, b.final ? 1.3 : 1.0)
+          if (!b.final && state.stats.delivered === 0 && !state.stats.reachedNests && b.cause === 'car') {
+            showCoach(view, 'WAIT FOR A GAP · FLAP LEAPS TWO LANES')
+          }
         }
         if (events.extraLife) {
           showBanner(view, 'EXTRA LIFE', '', '#ffffff', 1.2)
@@ -268,7 +294,10 @@ const waddle: GameModule = {
         }
         if (events.levelStart) {
           const l = events.levelStart
-          const sub = l === 2 ? 'WATCH FOR TURTLES THAT DIVE' : l === 4 ? 'SHORTER LOGS' : `${NEST_COLS.length} DUCKLINGS WAITING`
+          const sub = l === 2 ? 'WATCH FOR TURTLES THAT DIVE'
+            : l === 4 ? 'SHORTER LOGS'
+              : l >= 5 ? themeBannerSub(state.theme)
+                : `${NEST_COLS.length} DUCKLINGS WAITING`
           showBanner(view, `LEVEL ${l}`, sub, P.GOLD, 1.5)
           quack(1.2)
         }
