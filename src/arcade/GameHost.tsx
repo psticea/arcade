@@ -6,7 +6,7 @@ import { InitialsEntry } from './InitialsEntry.tsx'
 import { TouchControls } from './TouchControls.tsx'
 import { GameBriefing } from './GameBriefing.tsx'
 import { isTouchDevice, pressEscape } from './touch.ts'
-import { getLastInitials, getScores, qualifies, setLastInitials, submitScore, type ScoreEntry } from './scores.ts'
+import { asksForInitials, getLastInitials, getScores, qualifies, setLastInitials, submitScore, type ScoreEntry } from './scores.ts'
 import { dailySeed } from '../lib/prng.ts'
 
 interface Props {
@@ -89,9 +89,19 @@ export function GameHost({ game, modeId, onExit }: Props) {
       instance.on('hud', (next) => { hudRef.current = next })
       instance.on('gameover', (payload) => {
         setResult(payload)
-        setPhase(qualifies(window.localStorage, game.id, modeId, payload.score)
-          ? 'initials'
-          : 'gameover')
+        const storage = window.localStorage
+        if (asksForInitials(storage, game.id, modeId, payload.score)) {
+          setPhase('initials')
+          return
+        }
+        if (qualifies(storage, game.id, modeId, payload.score)) {
+          setBoard(submitScore(storage, game.id, modeId, {
+            initials: getLastInitials(storage),
+            score: Math.floor(payload.score),
+            date: new Date().toISOString(),
+          }))
+        }
+        setPhase('gameover')
       })
 
       setPhase('playing')
@@ -148,6 +158,19 @@ export function GameHost({ game, modeId, onExit }: Props) {
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [phase, showHelp])
+
+  // Leaving the app mid-run opens the pause menu, so coming back never drops
+  // the player straight into a run that is already moving.
+  useEffect(() => {
+    if (phase !== 'playing') return
+    const onVisibility = () => {
+      if (!document.hidden) return
+      instanceRef.current?.pause()
+      setPhase('paused')
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => document.removeEventListener('visibilitychange', onVisibility)
+  }, [phase])
 
   // Game-over screen keys.
   useEffect(() => {
@@ -220,15 +243,17 @@ export function GameHost({ game, modeId, onExit }: Props) {
 
       {phase === 'paused' && (
         <div className="overlay">
-          <p className="overlay-title">PAUSED</p>
-          <button type="button" className="overlay-button is-primary" onClick={pressEscape}>
-            RESUME
-          </button>
-          <button type="button" className="overlay-button" onClick={() => setShowHelp(true)}>
-            HOW TO PLAY
-          </button>
-          <button type="button" className="overlay-button" onClick={onExit}>QUIT TO ARCADE</button>
-          {!touch && <p className="overlay-hint">ESC resume</p>}
+          <div className="overlay-card">
+            <p className="overlay-title">PAUSED</p>
+            <button type="button" className="overlay-button is-primary" onClick={pressEscape}>
+              RESUME
+            </button>
+            <button type="button" className="overlay-button" onClick={() => setShowHelp(true)}>
+              HOW TO PLAY
+            </button>
+            <button type="button" className="overlay-button" onClick={onExit}>QUIT TO ARCADE</button>
+            {!touch && <p className="overlay-hint">ESC resume</p>}
+          </div>
         </div>
       )}
 
@@ -254,35 +279,37 @@ export function GameHost({ game, modeId, onExit }: Props) {
 
       {phase === 'gameover' && result && (
         <div className="overlay" data-settling={armed ? undefined : 'true'}>
-          <p className="overlay-kicker">{game.name} · {modeName}</p>
-          <p className="overlay-title is-score">{formatScore(result.score)}</p>
-          <p className="overlay-body">{result.summary}</p>
-          <ul className="stat-list">
-            {result.stats.map((stat) => (
-              <li key={stat.label}>
-                <span>{stat.label}</span>
-                <strong>{stat.value}</strong>
-              </li>
-            ))}
-          </ul>
-          {board.length > 0 && (
-            <ol className="score-board">
-              {board.slice(0, 5).map((entry, i) => (
-                <li key={`${entry.date}-${i}`}>
-                  <span className="rank">{i + 1}</span>
-                  <span className="initials">{entry.initials}</span>
-                  <span className="points">{formatScore(entry.score)}</span>
+          <div className="overlay-card">
+            <p className="overlay-kicker">{game.name} · {modeName}</p>
+            <p className="overlay-title is-score">{formatScore(result.score)}</p>
+            <p className="overlay-body">{result.summary}</p>
+            <ul className="stat-list">
+              {result.stats.map((stat) => (
+                <li key={stat.label}>
+                  <span>{stat.label}</span>
+                  <strong>{stat.value}</strong>
                 </li>
               ))}
-            </ol>
-          )}
-          <div className="overlay-actions">
-            <button type="button" className="overlay-button is-primary" onClick={restart}>
-              PLAY AGAIN
-            </button>
-            <button type="button" className="overlay-button" onClick={onExit}>ARCADE</button>
+            </ul>
+            {board.length > 0 && (
+              <ol className="score-board">
+                {board.slice(0, 5).map((entry, i) => (
+                  <li key={`${entry.date}-${i}`}>
+                    <span className="rank">{i + 1}</span>
+                    <span className="initials">{entry.initials}</span>
+                    <span className="points">{formatScore(entry.score)}</span>
+                  </li>
+                ))}
+              </ol>
+            )}
+            <div className="overlay-actions">
+              <button type="button" className="overlay-button is-primary" onClick={restart}>
+                PLAY AGAIN
+              </button>
+              <button type="button" className="overlay-button" onClick={onExit}>ARCADE</button>
+            </div>
+            {!touch && <p className="overlay-hint">SPACE play again · ESC arcade</p>}
           </div>
-          {!touch && <p className="overlay-hint">SPACE play again · ESC arcade</p>}
         </div>
       )}
     </div>
