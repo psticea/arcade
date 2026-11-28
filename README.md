@@ -10,7 +10,7 @@ SPACE does, is different in every cabinet.
 
 | Cabinet | Arrows mean | SPACE | Ancestry |
 | --- | --- | --- | --- |
-| **COIL** | Move, in fixed world directions | PHASE through your own tail | Snake |
+| **COIL** | Steer (or swipe) | PHASE through your own body | Snake |
 | **DESCENT** | Rotate · thrust · survey | HARD BURN | Lunar Lander |
 | **CLEAVE** | Move · step off the land to draw | SURGE (hold) | Qix |
 | **WADDLE** | Hop one square | FLAP two squares over danger | Frogger |
@@ -22,16 +22,30 @@ the same place Super Hexagon, Qix and Frogger get it.
 
 ## The games
 
-### COIL — *the arena turns, your hands do not*
-A snake on a grid. Every five pickups the whole arena rotates 90°, but your keys
-keep their old meaning, so your spatial memory is suddenly wrong. Pickups spawn
-in pairs: a **safe** one out in the open (10 points, and it resets your combo)
-and a **hot** one buried deep inside your own coils (50 points, +1 combo). PHASE
-— half a second of passing through your own tail — recharges *only* by eating a
-hot pickup, so the safety valve is earned exclusively through risk. Speed scales
-with combo, not length, so success is what makes it harder.
+### COIL — *one more ember, or bank it?*
+A snake with a push-your-luck pot, on a portrait board built for a phone. Every
+**ember** you eat adds to an unbanked pot — 50, then 100, then 150… up to 300
+from the sixth — and makes you faster. A **pearl** banks the whole pot into
+your score and cools you back down. Crash and the pot is gone. Embers sit in the
+tightest spots on the board (near the walls early, inside your own coils later,
+never on the line or wall you are already riding); pearls sit in open ground a
+short trip away, and show in gold exactly what eating them would bank.
 
-Modes: **ENDLESS**, and **SPRINT 60** for a legible score-attack board.
+A riding pot burns on a **fuse** along the top of the board. Each ember relights
+it with exactly the time the shortest open path to the next pickup needs, plus a
+margin that shrinks as the chain grows. Early in a chain the next ember is a
+stroll; deep in one only a clean line gets there, and if your own coils are in
+the way the pearl is the right call. Let it burn out and the pot fizzles. The
+decision every few seconds is the game: ride the chain, or cash out.
+
+PHASE — half a second of passing through your own body — recharges *only* by
+eating an ember, so the safety valve is earned exclusively through risk. The
+snake waits for your first swipe or arrow, turns are buffered so a quick
+double-turn always lands, and a head that reaches a wall a moment late strains
+for a heartbeat before the hit counts, so a late turn can still save you.
+
+Modes: **ENDLESS**, and **SPRINT 60**, where anything still riding at the
+whistle is lost — the last seconds are a race to a pearl.
 
 ### DESCENT — *no instruments*
 A survey drone landing in procedurally generated caverns, lit only by its own
@@ -212,9 +226,12 @@ Shared foundations, all decided by measurement rather than taste:
 Beyond the usual unit coverage, several tests exist to catch the failures that
 would not show up while playing the game the way it was meant to be played:
 
-- **COIL** — a flood-fill bot plays 20 seeds and must score on every one; the
-  hot-chasing line must outscore the safe line by more than 2×, or the greed loop
-  is not doing its job.
+- **COIL** — a path-finding bot (which spends PHASE to cut through its own body
+  when boxed in) must score on every seed. Policy runs at a human 0.15s reaction
+  delay assert that **the best time to bank is in the middle**: banking at about
+  1,000 must beat banking after every ember, riding to 4,000, never banking and
+  always taking the pearl. A no-decision lap of the border must score under a
+  quarter of real play, and greedy chains must lose pots to the fuse or a crash.
 - **DESCENT** — a PD autopilot must land on at least 9 of 12 seeds, which is what
   proves the flight model is actually flyable rather than merely coherent; given
   the same spread of aiming errors it must land the wide pad more often than the
