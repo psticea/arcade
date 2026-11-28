@@ -84,8 +84,8 @@ the family waddles at the pace of its littlest member (every duckling slows each
 hop), and every duckling is one more square of line still standing in the road or
 riding the river behind Mama, with nowhere safe to wait. A caught duckling runs
 back to its nest and everyone behind it panics and follows, so a hit near the
-front can cost most of the family — but never one of Mama's lives. Each one that
-runs home does take 1,500 off the level's clear bonus, so a careful player's best
+front can cost most of the family — but never one of Mama's lives. Each break
+in the line takes 1,500 off the level's clear bonus, so a careful player's best
 line is usually three, not five. A bump on Mama
 sends the whole line back. SPACE flaps two squares over whatever is in between — a
 dashed ring shows where — and the line follows her footprints, so it skips that
@@ -206,11 +206,12 @@ would not show up while playing the game the way it was meant to be played:
   least 14 of 20 seeds; every generated lane gap, including the one across the
   wrap, must stay inside its bounds; and a careful lookahead bot asserts that
   **no family size dominates** — over a 150-second session a line of three
-  outscores both two and five, because the full line loses several times as
-  many ducklings and each one costs clear bonus (even below the bonus floor).
-  Gesture tests pin the phone controls: a flick of any length is one hop, a
-  thumb curling at the end of a flick adds nothing, a brief pause before lifting
-  never repeats, and only a deliberate hold does.
+  outscores both two and five, because the full line breaks far more often and
+  every break costs clear bonus (even below the bonus floor). Gesture tests pin
+  the phone controls: a flick of any length is one hop, a short swipe or a flick
+  whose movement arrives only on release hops that way (never forward), a thumb
+  curling at the end of a flick adds nothing, a brief pause before lifting never
+  repeats, and only a deliberate hold does.
 - **BALLAST** — headless policy runs assert that **no strategy dominates**: sitting
   in the safe centre scores almost nothing, micro-flipping loses to a committed
   line, spamming the double-flip loses to using it sparingly, and both the

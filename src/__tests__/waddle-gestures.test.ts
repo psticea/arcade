@@ -77,6 +77,33 @@ describe('WADDLE gestures', () => {
     expect(held.hops.length).toBeGreaterThan(1)
   })
 
+  it('short swipes and flicks whose movement arrives on release hop that way, never forward', () => {
+    const shortLeft = rig()
+    shortLeft.drag([[150, 700], [142, 700], [134, 700]], 25)
+    expect(shortLeft.hops).toEqual(['-1,0'])
+    const lateFlick = rig()
+    lateFlick.fire('pointerdown', 150, 700)
+    lateFlick.advance(0.016)
+    lateFlick.fire('pointermove', 138, 700)
+    lateFlick.advance(0.016)
+    lateFlick.fire('pointerup', 70, 700)
+    expect(lateFlick.gestures.take(FACING)).toEqual({ x: -1, y: 0 })
+    const downSwipe = rig()
+    downSwipe.drag([[150, 700], [150, 713]], 20)
+    expect(downSwipe.hops).toEqual(['0,1'])
+  })
+
+  it('a finger that barely moves is a tap; a long still press is nothing', () => {
+    const wobble = rig()
+    wobble.drag([[150, 700], [154, 703]], 20)
+    expect(wobble.hops).toEqual(['0,-1'])
+    const press = rig()
+    press.fire('pointerdown', 150, 700)
+    press.advance(0.6)
+    press.fire('pointerup', 151, 700)
+    expect(press.gestures.take(FACING)).toBeNull()
+  })
+
   it('a quick tap hops the way Mama faces; mouse clicks do nothing', () => {
     const tap = rig()
     tap.drag([[150, 700]])

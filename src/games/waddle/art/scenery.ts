@@ -13,6 +13,8 @@ export interface Layout {
   w: number
   h: number
   ext: number
+  /** Short landscape screen: the strip and hint sit beside the board, not under it. */
+  side: boolean
 }
 
 /** Cheap deterministic noise, so cached scenery is the same every time it is painted. */

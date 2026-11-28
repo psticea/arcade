@@ -71,8 +71,8 @@ export const POINTS = {
   clearStart: 10_000,
   clearFloor: 2_000,
   clearDrainPerSecond: 60,
-  /** Every duckling that runs back to its nest takes this off the level's clear bonus. */
-  clearLostPenalty: 1_500,
+  /** Every break in the line takes this off the level's clear bonus. */
+  clearBreakPenalty: 1_500,
 } as const
 
 export type LaneKind = 'car' | 'truck' | 'log' | 'turtle'
@@ -148,8 +148,8 @@ export interface WaddleState {
   phaseTimer: number
   /** Seconds of play on this level; the clear bonus counts down with it. */
   levelTime: number
-  /** Ducklings that ran back to their nests on this level; each one costs clear bonus. */
-  levelLost: number
+  /** Times the line was broken on this level; each break costs clear bonus. */
+  levelBreaks: number
   /** Seconds since the level was laid out; drives the lanes and the dive cycle. */
   clock: number
   elapsed: number
@@ -309,7 +309,7 @@ export function createState(rng: Rng): WaddleState {
     phase: 'ready',
     phaseTimer: READY_TIME,
     levelTime: 0,
-    levelLost: 0,
+    levelBreaks: 0,
     clock: 0,
     elapsed: 0,
     stats: { delivered: 0, biggestFamily: 0, bumps: 0, lost: 0, levelsCleared: 0, flaps: 0 },
@@ -324,7 +324,7 @@ export function setupLevel(state: WaddleState, rng: Rng): void {
   state.line = []
   state.trip = 0
   state.levelTime = 0
-  state.levelLost = 0
+  state.levelBreaks = 0
   state.clock = 0
   state.flap = 1
   state.phase = 'ready'
@@ -653,8 +653,8 @@ function clearIfAllHome(state: WaddleState, events: WaddleEvents): void {
 export function clearBonus(state: WaddleState): number {
   const ticked = POINTS.clearStart - POINTS.clearDrainPerSecond * state.levelTime
   const timed = Math.max(POINTS.clearFloor, Math.round(ticked / 10) * 10)
-  // Lost ducklings come off after the floor, so every one of them always costs.
-  return Math.max(0, timed - POINTS.clearLostPenalty * state.levelLost) * state.level
+  // Breaks come off after the floor, so every one of them always costs.
+  return Math.max(0, timed - POINTS.clearBreakPenalty * state.levelBreaks) * state.level
 }
 
 function addScore(state: WaddleState, points: number, events: WaddleEvents): void {
@@ -711,12 +711,13 @@ function checkDanger(state: WaddleState, events: WaddleEvents): void {
     const caught = hazard(state, dl, DUCKLING_HALF)
     if (!caught) continue
     // The ones behind it panic and run home too: the line breaks where it was hit.
+    // Only the break itself costs bonus, however many ran home.
     const fled = state.line.splice(i)
+    state.levelBreaks += 1
     events.lost ??= []
     for (const f of fled) {
       state.nests[f.nest] = 'waiting'
       state.stats.lost += 1
-      state.levelLost += 1
       events.lost.push({ nest: f.nest, ...hopperPosition(f), cause: caught, hit: f === dl })
     }
     return

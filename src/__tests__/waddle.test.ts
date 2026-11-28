@@ -459,19 +459,19 @@ describe('WADDLE family', () => {
     expect(clearBonus(state)).toBe(POINTS.clearStart)
     state.levelTime = 50
     expect(clearBonus(state)).toBe(POINTS.clearStart - 50 * POINTS.clearDrainPerSecond)
-    state.levelLost = 2
-    expect(clearBonus(state)).toBe(POINTS.clearStart - 50 * POINTS.clearDrainPerSecond - 2 * POINTS.clearLostPenalty)
-    state.levelLost = 0
+    state.levelBreaks = 2
+    expect(clearBonus(state)).toBe(POINTS.clearStart - 50 * POINTS.clearDrainPerSecond - 2 * POINTS.clearBreakPenalty)
+    state.levelBreaks = 0
     state.levelTime = 1e6
     expect(clearBonus(state)).toBe(POINTS.clearFloor)
     // Losses still cost at the floor, down to nothing.
-    state.levelLost = 1
-    expect(clearBonus(state)).toBe(Math.max(0, POINTS.clearFloor - POINTS.clearLostPenalty))
-    state.levelLost = 10
+    state.levelBreaks = 1
+    expect(clearBonus(state)).toBe(Math.max(0, POINTS.clearFloor - POINTS.clearBreakPenalty))
+    state.levelBreaks = 10
     expect(clearBonus(state)).toBe(0)
   })
 
-  it('every duckling that runs home costs clear bonus', () => {
+  it('a break in the line costs clear bonus once, however many ducklings ran home', () => {
     const state = playing()
     clearLanes(state)
     place(state, MID, POND_ROW - 1)
@@ -482,8 +482,9 @@ describe('WADDLE family', () => {
     const before = clearBonus(state)
     parkCar(state, POND_ROW - 2, MID)
     run(state, 0.02)
-    expect(state.levelLost).toBe(2)
-    expect(clearBonus(state)).toBeLessThanOrEqual(before - 2 * POINTS.clearLostPenalty)
+    expect(state.stats.lost).toBe(2)
+    expect(state.levelBreaks).toBe(1)
+    expect(clearBonus(state)).toBe(before - POINTS.clearBreakPenalty)
   })
 
   it('extra lives come at 25,000 and then each time the score doubles', () => {

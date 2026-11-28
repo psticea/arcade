@@ -17,6 +17,8 @@ import type { Dir } from './simulation.ts'
 export const SWIPE_HOLD_REPEAT = 0.55
 const TURN_AFTER = 0.15
 const TAP_TIME = 0.3
+/** A release that moved less than this from where the finger went down is a tap; more is a swipe. */
+const TAP_SLOP = 10
 
 export interface GestureTarget {
   addEventListener(type: string, listener: (e: PointerEvent) => void): void
@@ -43,6 +45,8 @@ export function createGestures(
   let id = -1
   let ax = 0
   let ay = 0
+  let sx = 0
+  let sy = 0
   let started = 0
   let firedAt = 0
   let lastMove = 0
@@ -60,8 +64,8 @@ export function createGestures(
   const down = (e: PointerEvent) => {
     if (e.pointerType === 'mouse' || id !== -1) return
     id = e.pointerId
-    ax = e.clientX
-    ay = e.clientY
+    ax = sx = e.clientX
+    ay = sy = e.clientY
     started = now()
     lastMove = started
     dir = null
@@ -102,7 +106,14 @@ export function createGestures(
 
   const up = (e: PointerEvent) => {
     if (e.pointerId !== id) return
-    if (!dir && now() - started < TAP_TIME) turn = 'forward'
+    if (!dir) {
+      // Short swipes, and flicks whose movement only arrives with the lift,
+      // resolve from where the finger came up — never as a hop forward.
+      const dx = e.clientX - sx
+      const dy = e.clientY - sy
+      if (Math.hypot(dx, dy) >= TAP_SLOP) turn = Math.abs(dx) > Math.abs(dy) ? { x: Math.sign(dx), y: 0 } : { x: 0, y: Math.sign(dy) }
+      else if (now() - started < TAP_TIME) turn = 'forward'
+    }
     id = -1
     dir = null
   }

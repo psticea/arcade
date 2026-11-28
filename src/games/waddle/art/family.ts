@@ -142,22 +142,41 @@ function drawFrontBack(ctx: CanvasRenderingContext2D, R: number, T: number, o: M
   if (!o.swimming) feet(ctx, R, o.lift, [-R * 0.35, R * 0.35], T)
 
   if (!front) {
-    // Tail tuft pointing at the viewer's side when walking away.
+    // A perky tail tuft, the first thing you see of a duck walking away.
     ctx.beginPath()
-    ctx.moveTo(-R * 0.25, R * 0.55)
-    ctx.lineTo(0, R * 0.95)
-    ctx.lineTo(R * 0.25, R * 0.55)
+    ctx.moveTo(-R * 0.34, R * 0.62)
+    ctx.quadraticCurveTo(-R * 0.1, R * 1.25, 0, R * 1.12)
+    ctx.quadraticCurveTo(R * 0.1, R * 1.25, R * 0.34, R * 0.62)
     ctx.closePath()
     outline(ctx, P.MAMA, T)
+    ctx.beginPath()
+    ctx.moveTo(0, R * 0.7)
+    ctx.lineTo(0, R * 1.05)
+    ctx.strokeStyle = P.INK
+    ctx.lineWidth = ink(T) * 0.6
+    ctx.stroke()
   }
 
   ctx.beginPath()
   ctx.ellipse(0, R * 0.25, R * 0.85, R * 0.66, 0, 0, Math.PI * 2)
   outline(ctx, P.MAMA, T)
-  wing(ctx, R, T, o, -R * 0.62, R * 0.15, -1)
-  wing(ctx, R, T, o, R * 0.62, R * 0.15, 1)
+  if (!front) {
+    // Her back: a soft shaded saddle between the wings.
+    ctx.beginPath()
+    ctx.ellipse(0, R * 0.32, R * 0.45, R * 0.42, 0, 0, Math.PI * 2)
+    ctx.fillStyle = P.MAMA_SHADE
+    ctx.fill()
+  }
+  wing(ctx, R, T, o, -R * 0.62, R * 0.15, -1, !front)
+  wing(ctx, R, T, o, R * 0.62, R * 0.15, 1, !front)
 
   const hy = -R * 0.5
+  if (!front) {
+    // Her bill pokes out past her head: unmistakably a duck, even from behind.
+    ctx.beginPath()
+    ctx.ellipse(0, hy - R * 0.55, R * 0.24, R * 0.18, 0, 0, Math.PI * 2)
+    outline(ctx, P.BILL, T * 0.8)
+  }
   ctx.beginPath()
   ctx.arc(0, hy, R * 0.52, 0, Math.PI * 2)
   outline(ctx, P.MAMA, T)
@@ -199,7 +218,7 @@ function drawFrontBack(ctx: CanvasRenderingContext2D, R: number, T: number, o: M
   }
 }
 
-function wing(ctx: CanvasRenderingContext2D, R: number, T: number, o: MamaPose, x: number, y: number, side: number): void {
+function wing(ctx: CanvasRenderingContext2D, R: number, T: number, o: MamaPose, x: number, y: number, side: number, feathers = false): void {
   const beat = o.flying ? Math.sin(o.time * 40) : 0
   ctx.save()
   ctx.translate(x, y)
@@ -208,6 +227,18 @@ function wing(ctx: CanvasRenderingContext2D, R: number, T: number, o: MamaPose, 
   ctx.beginPath()
   ctx.ellipse(-R * 0.2, 0, R * 0.6, R * 0.3, 0, 0, Math.PI * 2)
   outline(ctx, P.MAMA_SHADE, T * 0.8)
+  if (feathers) {
+    // Two flight-feather lines so the wing reads at a glance.
+    ctx.strokeStyle = P.INK
+    ctx.lineWidth = ink(T) * 0.55
+    ctx.lineCap = 'round'
+    ctx.beginPath()
+    ctx.moveTo(-R * 0.55, -R * 0.02)
+    ctx.lineTo(R * 0.1, -R * 0.06)
+    ctx.moveTo(-R * 0.5, R * 0.13)
+    ctx.lineTo(R * 0.05, R * 0.1)
+    ctx.stroke()
+  }
   ctx.restore()
 }
 

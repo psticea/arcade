@@ -60,6 +60,14 @@ const waddle: GameModule = {
       })
     }
 
+    const later = (ms: number, fn: () => void) => {
+      const id = window.setTimeout(() => {
+        timers.delete(id)
+        fn()
+      }, ms)
+      timers.add(id)
+    }
+
     /** A quack: a fast downward squeak with a nasal edge. */
     const quack = (pitch = 1, volume = 0.22) => {
       audio.play({ frequency: 620 * pitch, endFrequency: 330 * pitch, duration: 0.12, waveform: 'sawtooth', volume })
@@ -68,6 +76,25 @@ const waddle: GameModule = {
 
     const peep = (n: number, volume = 0.2) => {
       audio.play({ frequency: 1500 + n * 180, endFrequency: 2100 + n * 180, duration: 0.07, waveform: 'sine', volume })
+    }
+
+    /**
+     * A quiet park bed under the play: now and then a songbird's two-note
+     * chirp or the hush of the river. Sparse and soft, so it sets the scene
+     * without ever competing with the sounds that matter.
+     */
+    let ambientIn = 1.5
+    const ambience = (dt: number) => {
+      ambientIn -= dt
+      if (ambientIn > 0) return
+      ambientIn = 2.2 + Math.random() * 3.5
+      if (Math.random() < 0.65) {
+        const f = 2400 + Math.random() * 900
+        audio.play({ frequency: f, endFrequency: f * 1.18, duration: 0.06, waveform: 'sine', volume: 0.035 })
+        later(110, () => audio.play({ frequency: f * 0.9, endFrequency: f * 1.25, duration: 0.08, waveform: 'sine', volume: 0.03 }))
+      } else {
+        audio.noise(1.1, 0.025, 500)
+      }
     }
 
     const emitHud = () => {
@@ -113,6 +140,7 @@ const waddle: GameModule = {
         updateView(view, state, dt)
         // During a freeze frame keep fresh presses for the first step after it.
         if (!juice.update(dt)) return
+        if (state.phase === 'play' || state.phase === 'ready') ambience(dt)
 
         const keys = readDirection(input)
         const swipeHeld = gestures.held()
@@ -148,7 +176,7 @@ const waddle: GameModule = {
           const n = p.family
           view.joy = 0.45
           phrase([1500, 1680].map((f) => ({ frequency: f + n * 180, endFrequency: f + 600 + n * 180, duration: 0.07, waveform: 'sine' as const, volume: 0.18 })), 0.07)
-          addPopup(view, p.x + 0.5, p.y + 0.2, n >= 2 ? `LINE OF ${n} ×${n * n}` : `+${formatScore(100 * state.level)}`, n >= 3 ? P.GOLD : '#ffffff', n >= 2 ? 0.9 : 0.75)
+          addPopup(view, p.x + 0.5, p.y + 1.1, n >= 2 ? `LINE OF ${n} ×${n * n}` : `+${formatScore(100 * state.level)}`, n >= 3 ? P.GOLD : '#ffffff', n >= 2 ? 0.9 : 0.75)
           burst(view.particles, 'spark', p.x + 0.5, p.y + 0.5, { count: 8, speed: [1, 2.4], life: [0.3, 0.6], size: [0.06, 0.1], colours: [P.GOLD, '#ffffff'] })
         }
         for (const a of events.arrived ?? []) {
@@ -163,7 +191,7 @@ const waddle: GameModule = {
           addRunaway(view, l.nest, l.x, l.y)
           if (!l.hit) continue
           addPopup(view, l.x + 0.5, l.y, lost.length > 1 ? `PEEP! −${lost.length}` : 'PEEP!', P.CORAL, 0.75 + lost.length * 0.08)
-          const deducted = Math.min(bonusBefore, POINTS.clearLostPenalty * lost.length * state.level)
+          const deducted = Math.min(bonusBefore, POINTS.clearBreakPenalty * state.level)
           if (deducted > 0) addPopup(view, l.x + 0.5, l.y - 0.7, `BONUS −${formatScore(deducted)}`, '#ffffff', 0.75)
           audio.play({ frequency: 1900, endFrequency: 900, duration: 0.18, waveform: 'sine', volume: 0.2 })
           if (l.cause === 'car') audio.play({ frequency: 520, duration: 0.09, waveform: 'square', volume: 0.12 })
@@ -178,17 +206,27 @@ const waddle: GameModule = {
           phrase(lost.slice(1).map((_, i) => ({ frequency: 1700 - i * 150, endFrequency: 1100 - i * 120, duration: 0.09, waveform: 'sine' as const, volume: 0.12 })), 0.06)
         }
         if (events.delivered) {
+          // The celebration grows with the family: a pat for one, a party for five.
           const dl = events.delivered
-          const big = dl.count >= 3
+          const n = dl.count
           view.joy = 1
-          addPopup(view, dl.x + 0.5, dl.y - 1.2, `+${formatScore(dl.points)}`, big ? P.GOLD : '#ffffff', big ? 1.5 : 1.1)
-          if (dl.count > 1) addPopup(view, dl.x + 0.5, dl.y - 2.1, `FAMILY ×${dl.count * dl.count}`, P.TEAL, 0.95)
-          juice.addTrauma(big ? TRAUMA_BIG * 0.7 : TRAUMA_SMALL * 0.6)
-          if (big) juice.freeze(HITSTOP_SMALL)
-          burst(view.particles, 'heart', dl.x + 0.5, dl.y + 0.3, { count: 4 + dl.count * 3, speed: [0.8, 2.6], life: [0.7, 1.2], size: [0.08, 0.13], colours: [P.HEART, '#ff9fc4'], angle: -Math.PI / 2, spread: 2.4 })
+          view.cheer = 0.6 + n * 0.35
+          addPopup(view, dl.x + 0.5, dl.y - 1.2, `+${formatScore(dl.points)}`, n >= 3 ? P.GOLD : '#ffffff', 0.9 + n * 0.15)
+          if (n > 1) addPopup(view, dl.x + 0.5, dl.y - 2.1, `FAMILY ×${n * n}`, P.TEAL, 0.8 + n * 0.08)
+          juice.addTrauma([0, 0.12, 0.2, 0.32, 0.45, 0.6][n] ?? 0.6)
+          if (n >= 3) juice.freeze(HITSTOP_SMALL)
+          burst(view.particles, 'heart', dl.x + 0.5, dl.y + 0.3, { count: 3 + n * 3, speed: [0.8, 1.6 + n * 0.4], life: [0.7, 1.2], size: [0.08, 0.13], colours: [P.HEART, '#ff9fc4'], angle: -Math.PI / 2, spread: 2.4 })
+          burst(view.particles, 'drop', dl.x + 0.5, dl.y + 0.6, { count: 6 + n * 4, speed: [1.2, 2 + n * 0.5], life: [0.4, 0.7], size: [0.03, 0.06], colours: SPLASH, angle: -Math.PI / 2, spread: 2.6 })
+          if (n >= 4) {
+            for (let k = 0; k < 3; k++) {
+              burst(view.particles, 'spark', 1 + k * 3.5, POND_ROW - 0.5, { count: 8, speed: [1.5, 3.5], life: [0.6, 1.1], size: [0.07, 0.12], colours: [P.GOLD, '#ffffff', P.HEART, P.TEAL], angle: -Math.PI / 2, spread: 2 })
+            }
+            showBanner(view, n === 5 ? 'WHOLE FAMILY!' : 'BIG FAMILY!', `${n} AT ONCE · ×${n * n}`, P.GOLD, 1.5)
+          }
           quack(1.1, 0.25)
-          phrase(Array.from({ length: dl.count + 1 }, (_, i) => ({
-            frequency: 660 * Math.pow(1.26, i), duration: i === dl.count ? 0.3 : 0.09, waveform: 'square' as const, volume: 0.18,
+          if (n >= 3) later(140, () => quack(1.25, 0.2))
+          phrase(Array.from({ length: n + 2 }, (_, i) => ({
+            frequency: 660 * Math.pow(1.26, i), duration: i === n + 1 ? 0.2 + n * 0.08 : 0.09, waveform: 'square' as const, volume: 0.14 + n * 0.015,
           })), 0.07)
         }
         if (events.bumped) {
@@ -218,7 +256,10 @@ const waddle: GameModule = {
           phrase([{ frequency: 988, duration: 0.08, volume: 0.2 }, { frequency: 1319, duration: 0.2, volume: 0.2 }], 0.08)
         }
         if (events.levelClear) {
-          showBanner(view, 'ALL HOME!', `BONUS +${formatScore(events.levelClear.bonus)}`, P.GOLD, 2.2)
+          // Never announce an empty bonus: a family that made it home is the headline.
+          const bonus = events.levelClear.bonus
+          showBanner(view, 'ALL HOME!', bonus > 0 ? `CLEAR BONUS +${formatScore(bonus)}` : 'THE WHOLE FAMILY IS SAFE', P.GOLD, 2.2)
+          view.cheer = 2.4
           juice.addTrauma(TRAUMA_BIG)
           burst(view.particles, 'spark', 4.5, POND_ROW - 2, { count: 24, speed: [2, 5], life: [0.6, 1.1], size: [0.08, 0.13], colours: [P.GOLD, '#ffffff', P.HEART, P.TEAL] })
           phrase([523, 659, 784, 1047, 1319].map((f, i) => ({

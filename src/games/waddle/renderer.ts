@@ -21,8 +21,18 @@ export type { Layout }
  * the hint. On touch the canvas runs the full height of the screen with the
  * FLAP button in the bottom-right corner, so the board sits at the top and the
  * space under it is left as a thumb pad for swiping.
+ *
+ * On a short, wide screen (a phone on its side) there is no room above and
+ * below, but plenty either side: the board takes the full height between the
+ * HUD's corners, and lives, family and hint move out to its flanks (`side`).
  */
 export function computeLayout(width: number, height: number, touch = false): Layout {
+  if (width > height * 1.25 && height < 600) {
+    const tile = Math.max(8, (height - 16) / ROWS)
+    const w = tile * COLS
+    const ox = (width - w) / 2
+    if (ox >= 100) return { tile, w, h: tile * ROWS, ox, oy: 8, ext: Math.min(1.2, ox / tile), side: true }
+  }
   const top = width < 560 ? 88 : 104
   const bottom = touch ? 140 : 58
   const tile = Math.max(8, Math.min((width - 12) / COLS, (height - top - bottom) / ROWS))
@@ -30,7 +40,7 @@ export function computeLayout(width: number, height: number, touch = false): Lay
   const h = tile * ROWS
   const ox = (width - w) / 2
   const slack = touch ? 0 : Math.max(0, (height - top - bottom - h) / 2)
-  return { tile, w, h, ox, oy: top + slack, ext: Math.min(2.5, ox / tile) }
+  return { tile, w, h, ox, oy: top + slack, ext: Math.min(2.5, ox / tile), side: false }
 }
 
 /** A duckling running back to its nest after being caught. */
@@ -56,6 +66,8 @@ export interface View {
   sweptAway: boolean
   /** 0..1 while a thumb holds still after a swipe; fills a ring under Mama before hops repeat. */
   holdCharge: number
+  /** Seconds of pond celebration left after a delivery. */
+  cheer: number
   scenery?: HTMLCanvasElement
   veil?: HTMLCanvasElement
   sceneryKey: string
@@ -64,7 +76,7 @@ export interface View {
 export function createView(touch = false): View {
   return {
     time: 0, popups: [], particles: [], runaways: [], swimmers: new Map(), lineLeft: new Map(),
-    joy: 0, touch, sweptAway: false, holdCharge: 0, sceneryKey: '',
+    joy: 0, touch, sweptAway: false, holdCharge: 0, cheer: 0, sceneryKey: '',
   }
 }
 
@@ -87,6 +99,7 @@ export function addSwimmer(view: View, nest: number, x: number): void {
 export function updateView(view: View, state: WaddleState, dt: number): void {
   view.time += dt
   view.joy = Math.max(0, view.joy - dt)
+  view.cheer = Math.max(0, view.cheer - dt)
   for (const p of view.popups) p.age += dt
   view.popups = view.popups.filter((p) => p.age < p.life)
   if (view.banner) {
@@ -139,11 +152,13 @@ export function render(
   ctx.clip()
 
   drawWater(ctx, state, view.time, layout)
+  const threats = findThreats(state)
+  drawThreatLanes(ctx, threats, view, layout)
   drawSwimmers(ctx, view, T)
   drawFlapPreview(ctx, state, view, T)
 
   // Row by row, so whatever is further down the screen overlaps what is behind it.
-  const hoppers = hopperRows(state)
+  const hoppers = hopperRows(state, threats)
   for (let row = 0; row < ROWS; row++) {
     if (row === NEST_ROW) drawNests(ctx, state, view, T)
     for (const lane of state.lanes) if (lane.row === row) drawLane(ctx, state, view, lane, layout)
@@ -158,12 +173,12 @@ export function render(
   ctx.translate(ox + sx, oy + sy)
   drawFrame(ctx, layout)
   drawParticles(ctx, view.particles, T)
-  drawPopups(ctx, view.popups, T)
+  drawPopups(ctx, view.popups, T, w)
   ctx.restore()
 
   drawStrip(ctx, state, view, layout)
   drawHint(ctx, state, view, layout, width)
-  if (view.touch) drawSwipePad(ctx, view, layout, width, height)
+  if (view.touch && !layout.side) drawSwipePad(ctx, state, view, layout, width, height)
   drawBanner(ctx, view.banner, ox + w / 2, oy + h * 0.42, w)
 }
 
@@ -172,8 +187,8 @@ export function render(
  * so the thumb never has to cover the board. The whole canvas takes swipes;
  * this is only a suggestion. Kept clear of the FLAP button on the right.
  */
-function drawSwipePad(ctx: CanvasRenderingContext2D, view: View, layout: Layout, width: number, height: number): void {
-  const top = layout.oy + layout.h + 62
+function drawSwipePad(ctx: CanvasRenderingContext2D, state: WaddleState, view: View, layout: Layout, width: number, height: number): void {
+  const top = layout.oy + layout.h + (hintShowing(state) ? 76 : 40)
   const bottom = height - 16
   const left = 14
   const right = width - 150
@@ -210,7 +225,7 @@ function drawSwipePad(ctx: CanvasRenderingContext2D, view: View, layout: Layout,
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
   ctx.fillStyle = 'rgba(255, 255, 255, 0.4)'
-  ctx.fillText('SWIPE', cx, cy)
+  if (r > 32) ctx.fillText('SWIPE', cx, cy)
   ctx.restore()
 }
 
@@ -297,20 +312,20 @@ function drawNests(ctx: CanvasRenderingContext2D, state: WaddleState, view: View
 type Drawable = (ctx: CanvasRenderingContext2D, view: View, T: number) => void
 
 /** Mama and her line, bucketed by the row each is drawn on. */
-function hopperRows(state: WaddleState): Drawable[][] {
+function hopperRows(state: WaddleState, threats: Map<Hopper, Threat>): Drawable[][] {
   const rows: Drawable[][] = Array.from({ length: ROWS }, () => [])
   const put = (y: number, d: Drawable) => rows[clamp(Math.floor(y + 0.5), 0, ROWS - 1)]?.push(d)
   // Further-back ducklings first, so the line overlaps toward Mama.
   for (let i = state.line.length - 1; i >= 0; i--) {
     const dl = state.line[i]
     if (!dl) continue
-    put(hopperPosition(dl).y, (ctx, view, T) => drawLineDuckling(ctx, state, view, dl, T))
+    put(hopperPosition(dl).y, (ctx, view, T) => drawLineDuckling(ctx, view, dl, threats.has(dl), T))
   }
   put(duckPosition(state).y, (ctx, view, T) => drawMamaNow(ctx, state, view, T))
   return rows
 }
 
-function drawLineDuckling(ctx: CanvasRenderingContext2D, state: WaddleState, view: View, dl: WaddleState['line'][number], T: number): void {
+function drawLineDuckling(ctx: CanvasRenderingContext2D, view: View, dl: WaddleState['line'][number], scared: boolean, T: number): void {
   const pos = hopperPosition(dl)
   const hopping = dl.hop < 1
   const dist = Math.hypot(dl.x - dl.fromX, dl.y - dl.fromY)
@@ -318,7 +333,6 @@ function drawLineDuckling(ctx: CanvasRenderingContext2D, state: WaddleState, vie
   // Freshly picked up: still in the nest, peeking out beside Mama.
   const nudge = dl.fresh ? -0.3 : 0
   const swimming = !hopping && dl.y === POND_ROW
-  const scared = danger(state, dl)
   const x = (pos.x + 0.5 + nudge) * T
   const y = (pos.y + 0.6) * T
   drawDuckling(ctx, x, y, T * 0.24, {
@@ -328,7 +342,10 @@ function drawLineDuckling(ctx: CanvasRenderingContext2D, state: WaddleState, vie
     lift,
     swimming,
   })
-  if (scared) bubble(ctx, x + T * 0.12, y - T * 0.5 - lift, T * 0.12, '!', T)
+  if (scared) {
+    const pulse = 1 + Math.sin(view.time * 16) * 0.15
+    bubble(ctx, x + T * 0.18, y - T * 0.62 - lift, T * 0.22 * pulse, '!', T)
+  }
 }
 
 function facingOf(state: WaddleState): Facing {
@@ -373,34 +390,78 @@ function drawMamaNow(ctx: CanvasRenderingContext2D, state: WaddleState, view: Vi
   }
 }
 
-/** Traffic about to arrive, or a turtle about to dive, right where this bird is. */
-function danger(state: WaddleState, h: Hopper): boolean {
+/** Something about to catch a bird: the row, and where the threat is coming from. */
+interface Threat { row: number; x: number; from: number }
+
+/**
+ * Traffic about to arrive at this bird, or a turtle about to dive under it.
+ * The warning window scales with lane speed, so fast lanes warn as early as
+ * slow ones (about 0.7 s ahead).
+ */
+function threatTo(state: WaddleState, h: Hopper): Threat | null {
   const pos = hopperPosition(h)
   const row = Math.round(pos.y)
   const lane = state.lanes.find((l) => l.row === row)
-  if (!lane) return false
+  if (!lane) return null
+  const centre = pos.x + 0.5
   for (const t of lane.things) {
     for (const o of [-RING, 0, RING]) {
       const left = t.x + o
       if (lane.kind === 'turtle') {
-        if (diveStage(state, t) === 1 && pos.x + 0.5 > left && pos.x + 0.5 < left + t.len) return true
+        if (diveStage(state, t) === 1 && centre > left && centre < left + t.len) return { row, x: pos.x, from: pos.x }
         continue
       }
       if (!isRoad(row)) continue
       // Only what is coming toward the bird counts.
-      const ahead = lane.dir > 0 ? pos.x + 0.5 - (left + t.len) : left - (pos.x + 0.5)
-      if (ahead > -0.4 && ahead < 1.4) return true
+      const ahead = lane.dir > 0 ? centre - (left + t.len) : left - centre
+      if (ahead > -0.4 && ahead < Math.max(1.4, lane.speed * 0.7)) {
+        return { row, x: pos.x, from: lane.dir > 0 ? left + t.len : left }
+      }
     }
   }
-  return false
+  return null
+}
+
+function danger(state: WaddleState, h: Hopper): boolean {
+  return threatTo(state, h) !== null
+}
+
+/** Threats to the line, by duckling. Mama's own peril shows on her face instead. */
+function findThreats(state: WaddleState): Map<Hopper, Threat> {
+  const found = new Map<Hopper, Threat>()
+  if (state.phase !== 'play') return found
+  for (const dl of state.line) {
+    const t = threatTo(state, dl)
+    if (t) found.set(dl, t)
+  }
+  return found
+}
+
+/** Light up the stretch of lane between an oncoming car and the duckling it is about to hit. */
+function drawThreatLanes(ctx: CanvasRenderingContext2D, threats: Map<Hopper, Threat>, view: View, layout: Layout): void {
+  if (threats.size === 0) return
+  const { tile: T, w, ext } = layout
+  const pulse = 0.5 + Math.sin(view.time * 14) * 0.5
+  ctx.save()
+  for (const t of threats.values()) {
+    ctx.fillStyle = `rgba(255, 107, 107, ${0.14 + pulse * 0.1})`
+    ctx.fillRect(-ext * T, t.row * T, w + ext * T * 2, T)
+    const a = Math.min(t.from, t.x + 0.5) * T
+    const b = Math.max(t.from, t.x + 0.5) * T
+    ctx.fillStyle = `rgba(255, 80, 80, ${0.3 + pulse * 0.25})`
+    ctx.fillRect(a, t.row * T + T * 0.08, Math.max(T * 0.3, b - a), T * 0.84)
+  }
+  ctx.restore()
 }
 
 function drawSwimmers(ctx: CanvasRenderingContext2D, view: View, T: number): void {
   let i = 0
   for (const [nest, s] of view.swimmers) {
-    const y = (POND_ROW + 0.55) * T + Math.sin(view.time * 3 + nest) * T * 0.03
-    drawDuckling(ctx, (s.x + 0.5) * T, y, T * 0.16, {
-      facingLeft: s.vx < 0, mood: 'happy', time: view.time + i, swimming: true,
+    // After a delivery the whole pond family bobs and splashes for joy.
+    const hop = view.cheer > 0 ? Math.abs(Math.sin(view.time * 9 + nest * 1.3)) * T * 0.18 * Math.min(1, view.cheer) : 0
+    const y = (POND_ROW + 0.55) * T + Math.sin(view.time * 3 + nest) * T * 0.03 - hop
+    drawDuckling(ctx, (s.x + 0.5) * T, y, T * 0.18, {
+      facingLeft: s.vx < 0, mood: 'happy', time: view.time + i, swimming: hop < T * 0.04,
     })
     i++
   }
@@ -440,14 +501,25 @@ function drawFlapPreview(ctx: CanvasRenderingContext2D, state: WaddleState, view
 
 /* ------------------------------------------------------------------ strip */
 
-/** Lives on the left, the family on the right, and what the current line would pay in between. */
+/**
+ * Lives, the family and what the current line would pay. Under the board in
+ * portrait: lives left, family right, the line's worth between. Beside it on a
+ * short landscape screen: lives stacked on the left flank, family on the right.
+ */
 function drawStrip(ctx: CanvasRenderingContext2D, state: WaddleState, view: View, layout: Layout): void {
-  const { ox, oy, w, h, tile: T } = layout
-  const y = oy + h + 16
-  const s = clamp(T * 0.3, 8, 13)
+  const { ox, oy, w, h, tile: T, side, ext } = layout
+  const s = side ? 11 : clamp(T * 0.3, 8, 13)
+  const r = s * 0.62
+  const flank = ext * T + 18
+  const lifeAt = (i: number): [number, number] => side
+    ? [ox - flank - s * 1.6, oy + h - s - 4 - i * s * 2.4]
+    : [ox + s + 4 + i * s * 2.6, oy + h + 16]
+  const nestAt = (i: number): [number, number] => side
+    ? [ox + w + flank + r, oy + h - r - 6 - (NEST_COLS.length - 1 - i) * r * 3]
+    : [ox + w - r * 1.5 - (NEST_COLS.length - 1 - i) * r * 3.1, oy + h + 16]
 
   for (let i = 0; i < Math.max(0, state.lives); i++) {
-    const x = ox + s + 4 + i * s * 2.6
+    const [x, y] = lifeAt(i)
     ctx.beginPath()
     ctx.arc(x, y, s, 0, Math.PI * 2)
     ctx.fillStyle = P.MAMA
@@ -466,9 +538,8 @@ function drawStrip(ctx: CanvasRenderingContext2D, state: WaddleState, view: View
     ctx.fill()
   }
 
-  const r = s * 0.62
   state.nests.forEach((n, i) => {
-    const x = ox + w - r * 1.5 - (NEST_COLS.length - 1 - i) * r * 3.1
+    const [x, y] = nestAt(i)
     ctx.save()
     ctx.globalAlpha = n === 'waiting' ? 0.35 : 1
     drawDuckling(ctx, x, y + r * 0.2, r, {
@@ -481,15 +552,18 @@ function drawStrip(ctx: CanvasRenderingContext2D, state: WaddleState, view: View
   if (family > 0) {
     ctx.save()
     ctx.font = `800 ${Math.round(clamp(T * 0.32, 11, 15))}px ${P.FONT}`
-    ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
     ctx.lineJoin = 'round'
     const text = `LINE OF ${family}  ×${family * family}`
+    const fy = nestAt(0)[1]
+    const x = side ? ox + w + flank : ox + w / 2
+    const y = side ? fy - r * 3 : oy + h + 17
+    ctx.textAlign = side ? 'left' : 'center'
     ctx.lineWidth = 4
     ctx.strokeStyle = P.INK
-    ctx.strokeText(text, ox + w / 2, y + 1)
+    ctx.strokeText(text, x, y)
     ctx.fillStyle = family >= 3 ? P.GOLD : '#ffffff'
-    ctx.fillText(text, ox + w / 2, y + 1)
+    ctx.fillText(text, x, y)
     ctx.restore()
   }
 }
@@ -498,21 +572,38 @@ function hintShowing(state: WaddleState): boolean {
   return state.level === 1 && state.stats.delivered === 0 && state.phase === 'play'
 }
 
-/** Level 1 teaches itself with one line under the strip, until the first family gets home. */
+/**
+ * Level 1 teaches itself with a short hint until the first family gets home.
+ * On touch it stays left of the FLAP button, breaking onto two lines at the
+ * "·"; on a landscape screen it sits on the board's left flank.
+ */
 function drawHint(ctx: CanvasRenderingContext2D, state: WaddleState, view: View, layout: Layout, width: number): void {
   if (!hintShowing(state)) return
   const waiting = state.nests.some((s) => s === 'waiting')
   const text = state.line.length === 0 && state.trip === 0
     ? (view.touch ? 'SWIPE OR TAP TO HOP · FETCH A DUCKLING' : 'ARROWS HOP · FETCH A DUCKLING')
     : state.duck.y === NEST_ROW && waiting
-      ? 'MORE DUCKLINGS PAY MORE — BUT THE LINE GROWS'
-      : 'LEAD THE LINE HOME TO THE POND'
+      ? 'MORE DUCKLINGS PAY MORE · BUT THE LINE GROWS'
+      : 'LEAD THE LINE HOME · TO THE POND'
+  const size = Math.round(clamp(layout.tile * 0.3, 11, 14))
   ctx.save()
-  ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
-  ctx.font = `700 ${Math.round(clamp(layout.tile * 0.3, 11, 14))}px ${P.FONT}`
+  ctx.font = `700 ${size}px ${P.FONT}`
   ctx.globalAlpha = 0.75 + Math.sin(view.time * 4) * 0.2
   ctx.fillStyle = '#ffffff'
-  ctx.fillText(text, width / 2, layout.oy + layout.h + 40, width - 16)
+
+  const left = 12
+  let right = width - 12
+  let top = layout.oy + layout.h + 40
+  if (layout.side) {
+    right = layout.ox - layout.ext * layout.tile - 20
+    top = layout.oy + layout.h * 0.45
+  } else if (view.touch) {
+    right = width - 150
+  }
+  const room = right - left
+  const lines = ctx.measureText(text).width <= room ? [text] : text.split(' · ')
+  ctx.textAlign = 'center'
+  lines.forEach((line, i) => ctx.fillText(line, (left + right) / 2, top + i * (size + 5), room))
   ctx.restore()
 }
