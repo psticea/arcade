@@ -1,9 +1,9 @@
 import type { Rng } from '../../../lib/prng.ts'
 import { clamp } from '../../../lib/math.ts'
-import { SHAFT_WIDTH } from '../simulation.ts'
-import { css, shade, type Rgb } from './palette.ts'
+import { SHAFT_WIDTH, type ShaftZone } from '../simulation.ts'
+import { css, shade, LANTERN_COOL, type Rgb } from './palette.ts'
 import { noise1 } from '../../../lib/noise.ts'
-import { sx, sy, type Frame } from './frame.ts'
+import { sx, sy, depthAt, type Frame } from './frame.ts'
 
 /**
  * Water, light and everything drifting in it.
@@ -392,4 +392,86 @@ export function drawToll(frame: Frame): void {
 /** How far the player has strayed from the light, for subtle exposure drift. */
 export function exposure(depth: number): number {
   return clamp(1 - depth / 3000, 0.35, 1)
+}
+
+/**
+ * Visible horizontal current filaments sweeping across 'current' zones, so
+ * lateral drift is immediately legible even in greyscale.
+ */
+export function drawCurrentStreams(frame: Frame, zones: readonly ShaftZone[]): void {
+  const topDepth = depthAt(frame, -20)
+  const bottomDepth = depthAt(frame, frame.height + 20)
+  const { ctx, glow, view } = frame
+  const leftEdge = sx(frame, 0)
+  const rightEdge = sx(frame, SHAFT_WIDTH)
+  const shaftW = rightEdge - leftEdge
+
+  for (const zone of zones) {
+    if (zone.kind !== 'current') continue
+    if (zone.endDepth < topDepth || zone.startDepth > bottomDepth) continue
+
+    const y0 = Math.max(0, sy(frame, zone.startDepth))
+    const y1 = Math.min(frame.height, sy(frame, zone.endDepth))
+    if (y1 - y0 < 8) continue
+
+    const dir = zone.strength >= 0 ? 1 : -1
+    const count = 9
+
+    ctx.save()
+    ctx.beginPath()
+    ctx.rect(leftEdge, y0, shaftW, y1 - y0)
+    ctx.clip()
+
+    for (let i = 0; i < count; i++) {
+      const frac = (i + 0.5) / count
+      const y = y0 + frac * (y1 - y0)
+      const phase = ((view.time * 0.85 * dir + i * 0.37) % 1 + 1) % 1
+      const segW = shaftW * 0.28
+      const xStart = leftEdge + phase * (shaftW + segW) - segW
+      const xEnd = xStart + segW
+
+      ctx.strokeStyle = css(LANTERN_COOL, 0.22)
+      ctx.lineWidth = Math.max(1.2, frame.scale * 0.38)
+      ctx.beginPath()
+      ctx.moveTo(xStart, y)
+      ctx.lineTo(xEnd, y)
+      // Tiny directional arrowhead on the leading tip.
+      const tipX = dir > 0 ? xEnd : xStart
+      const tipSize = Math.max(3, frame.scale * 1.1)
+      ctx.moveTo(tipX - dir * tipSize, y - tipSize * 0.65)
+      ctx.lineTo(tipX, y)
+      ctx.lineTo(tipX - dir * tipSize, y + tipSize * 0.65)
+      ctx.stroke()
+
+      glow.save()
+      glow.globalCompositeOperation = 'lighter'
+      glow.strokeStyle = css(LANTERN_COOL, 0.14)
+      glow.lineWidth = Math.max(2, frame.scale * 0.8)
+      glow.beginPath()
+      glow.moveTo(xStart, y)
+      glow.lineTo(xEnd, y)
+      glow.stroke()
+      glow.restore()
+    }
+    ctx.restore()
+  }
+}
+
+/**
+ * Lantern-only darkness shroud for 'dark' abyssal stretches: dims the shaft
+ * away from the diving bell while leaving the lantern cone clear.
+ */
+export function drawDarkShroud(frame: Frame, bellX: number, bellY: number, darkness: number): void {
+  if (darkness <= 0.02) return
+  const { ctx } = frame
+  const inner = Math.max(46, frame.scale * 22)
+  const outer = Math.max(150, frame.scale * 62)
+  const shroud = ctx.createRadialGradient(bellX, bellY, inner, bellX, bellY, outer)
+  shroud.addColorStop(0, 'rgba(1, 5, 9, 0)')
+  shroud.addColorStop(0.55, `rgba(1, 5, 9, ${(0.52 * darkness).toFixed(3)})`)
+  shroud.addColorStop(1, `rgba(1, 5, 9, ${(0.84 * darkness).toFixed(3)})`)
+  ctx.save()
+  ctx.fillStyle = shroud
+  ctx.fillRect(0, 0, frame.width, frame.height)
+  ctx.restore()
 }

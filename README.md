@@ -116,17 +116,19 @@ Modes: **ARCADE**, and **DAILY** (everyone gets the same traffic).
 ### BALLAST — *the stone is where the money is*
 You sink through a drowned cathedral. Each run holds at the surface until your
 first tap, click, or SPACE press, then opens gently (short spurs and light pull
-for the first 225 m) before sideways gravity and corbel spurs ramp to full
-strength by 460 m. Sideways gravity pulls you toward one wall; SPACE, click, or
+for the first ~245 m) before sideways gravity and corbel spurs ramp to full
+strength by 480 m. Sideways gravity pulls you toward one wall; SPACE, click, or
 tapping anywhere flips which. Riding close to the masonry compounds a
 multiplier, and flipping resets it — so every second the question is *bank it,
 or hold one more beat*. Two flips inside 150 ms count as one, telegraphed by a
 closing amber arc around the bell, letting you nudge your line without losing
-the multiplier. Deeper down, narrow pointed arches and off-line votive censers
-(either tucked tightly under a spur for high payout or mounted in an opposite
-wall alcove for a detour) force real risk/reward choices. On impact, a quiet
-epitaph beat shows the bell's stopping path and reports how many seconds late
-and how many metres short of braking room the line was.
+the multiplier. Deeper down, narrow pointed arches, off-line votive censers
+(wall-alcove detours or high-payout pockets tucked beneath a spur's lower arch),
+and deep-shaft chapters (narrowing Choir naves, lateral undertow currents, and
+lantern-only abyssal stretches) shift the rhythm. On impact, the deterministic
+sim replays the last second to find the latest flip that would have cleared,
+drawing the counterfactual safe arc during the epitaph beat and reporting the
+exact timing in the recap.
 
 Modes: **DESCENT**, and **DAILY** (everyone descends the same cathedral).
 

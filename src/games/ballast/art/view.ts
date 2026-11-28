@@ -4,6 +4,7 @@ import {
   DOUBLE_FLIP_WINDOW,
   MULTIPLIER_SOFT_CAP,
   PROXIMITY_BAND,
+  activeZoneAt,
   distanceToStone,
   type BallastState,
 } from '../simulation.ts'
@@ -118,6 +119,10 @@ export interface BallastView {
   lastDoubleFlips: number
   lastShrines: number
   lastMilestone: number
+  /** Active chapter announcement banner when entering a deep-shaft zone. */
+  lastZoneStart: number
+  zoneBannerText: string
+  zoneBannerLife: number
   /** Frozen at the moment of death so the end frame stops moving. */
   dead: boolean
   deathTime: number
@@ -163,6 +168,9 @@ export function createView(rng: Rng): BallastView {
     lastDoubleFlips: 0,
     lastShrines: 0,
     lastMilestone: 0,
+    lastZoneStart: -1,
+    zoneBannerText: '',
+    zoneBannerLife: 0,
     dead: false,
     deathTime: 0,
     rng,
@@ -277,6 +285,19 @@ export function updateView(
   if (milestone !== view.lastMilestone) {
     view.lastMilestone = milestone
     view.tollPulse = 1
+  }
+  const zone = activeZoneAt(state.zones, state.depth)
+  if (zone && zone.startDepth !== view.lastZoneStart) {
+    view.lastZoneStart = zone.startDepth
+    view.zoneBannerLife = 2.2
+    view.zoneBannerText = zone.kind === 'narrow'
+      ? 'THE CHOIR · NARROW NAVE'
+      : zone.kind === 'current'
+        ? (zone.strength > 0 ? 'UNDERTOW · CURRENT RIGHT →' : '← UNDERTOW · CURRENT LEFT')
+        : 'THE ABYSS · LANTERN ONLY'
+  }
+  if (view.zoneBannerLife > 0) {
+    view.zoneBannerLife = Math.max(0, view.zoneBannerLife - dt)
   }
   if (!state.alive && !view.dead) {
     view.dead = true

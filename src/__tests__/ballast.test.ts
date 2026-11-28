@@ -5,6 +5,7 @@ import {
   BASE_LATERAL_GRAVITY,
   DOUBLE_FLIP_WINDOW,
   EARLY_MIN_REACH,
+  FIRST_ZONE_DEPTH,
   LATERAL_GRAVITY,
   MAX_SAME_WALL_RUN,
   OBSTACLE_SPACING,
@@ -16,6 +17,8 @@ import {
   SHOULDER_BELOW,
   SHRINE_UNLOCK_DEPTH,
   createState,
+  currentForceAt,
+  darknessAt,
   distanceToStone,
   effectiveMultiplier,
   generateTo,
@@ -25,6 +28,7 @@ import {
   reachAt,
   step,
   summaryFor,
+  wallInsetAt,
   type BallastState,
   type Obstacle,
 } from '../games/ballast/simulation.ts'
@@ -257,9 +261,88 @@ describe('BALLAST start hold and physics', () => {
     expect(state.death?.brakeTime).toBeGreaterThan(0.2)
     expect(state.death?.neededDepth).toBeGreaterThan(2)
     const recap = summaryFor(state)
-    expect(recap).toMatch(/Flipped ~\d+\.\ds too late/i)
-    expect(recap).toMatch(/needed \d+m more/i)
+    expect(recap).toMatch(/Flipped \d+\.\d+s too late/i)
+    expect(recap).toMatch(/\d+m higher clears it/i)
     expect(recap).toMatch(/2 censers/i)
+  })
+
+  it('counterfactual lateness replay finds a real clearing shift for late-flip deaths', () => {
+    const dt60 = 1 / 60
+    let tested = 0
+    let clearedByAdvice = 0
+    let clearedByHalf = 0
+    for (let seed = 0; seed < 24; seed++) {
+      const rng = createRng(seed)
+      const state = createState(rng, { holding: false })
+      const pilot = makePilot(8, seed)
+      const flips: number[] = []
+      let frame = 0
+      for (; frame < 60 * 120 && state.alive; frame++) {
+        const fl = pilot(state, dt60)
+        if (fl) flips.push(frame)
+        step(state, { flip: fl }, dt60, rng)
+      }
+      const d = state.death
+      if (!d || !d.cause.includes('late_flip') || !d.counterfactualFound) continue
+      tested += 1
+      expect(d.safeArc.length).toBeGreaterThanOrEqual(2)
+
+      const replay = (shiftSec: number) => {
+        const last = flips[flips.length - 1]!
+        const moved = Math.max(0, last - Math.round(shiftSec * 60))
+        const set = new Set([...flips.slice(0, -1), moved])
+        const r2 = createRng(seed)
+        const s2 = createState(r2, { holding: false })
+        for (let f = 0; f < frame + 90 && s2.alive; f++) {
+          step(s2, { flip: set.has(f) }, dt60, r2)
+        }
+        return s2.alive || s2.depth > d.depth + 8
+      }
+      if (replay(d.brakeTime)) clearedByAdvice += 1
+      if (replay(d.brakeTime * 0.5)) clearedByHalf += 1
+    }
+    expect(tested).toBeGreaterThan(8)
+    expect(clearedByAdvice / tested).toBeGreaterThanOrEqual(0.85)
+    expect(clearedByAdvice).toBeGreaterThan(clearedByHalf)
+  })
+
+  it('generates deep-shaft pace chapters (narrow, current, dark) with reachable gaps', () => {
+    const state = liveState(7)
+    generateTo(state, 2400, createRng(8))
+    const kinds = new Set(state.zones.map((z) => z.kind))
+    expect(kinds.has('narrow')).toBe(true)
+    expect(kinds.has('current')).toBe(true)
+    expect(kinds.has('dark')).toBe(true)
+    for (const z of state.zones) {
+      expect(z.startDepth).toBeGreaterThanOrEqual(FIRST_ZONE_DEPTH)
+      const mid = (z.startDepth + z.endDepth) / 2
+      if (z.kind === 'narrow') expect(wallInsetAt(state.zones, mid)).toBeGreaterThan(5)
+      if (z.kind === 'current') expect(Math.abs(currentForceAt(state.zones, mid))).toBeGreaterThan(15)
+      if (z.kind === 'dark') expect(darknessAt(state.zones, mid)).toBeGreaterThan(0.5)
+    }
+    // Every consecutive obstacle gap stays reachable even under current & narrow insets.
+    const sorted = [...state.obstacles].sort((a, b) => a.depth - b.depth)
+    for (let i = 1; i < sorted.length; i++) {
+      const prev = sorted[i - 1]!
+      const curr = sorted[i]!
+      const prevChan = obstacleChannel(prev, state.zones)
+      const currChan = obstacleChannel(curr, state.zones)
+      expect(currChan.right - currChan.left).toBeGreaterThan(PLAYER_RADIUS * 2 + 16)
+      const crossing = Math.max(
+        (currChan.left + PLAYER_RADIUS) - (prevChan.right - PLAYER_RADIUS),
+        (prevChan.left + PLAYER_RADIUS) - (currChan.right - PLAYER_RADIUS),
+      )
+      if (crossing <= 0) continue
+      const gMin = Math.max(
+        30,
+        lateralGravityAt(prev.depth) - Math.max(
+          Math.abs(currentForceAt(state.zones, prev.depth)),
+          Math.abs(currentForceAt(state.zones, curr.depth)),
+        ),
+      )
+      const dtAvail = (curr.depth - prev.depth) / maxSinkSpeedAt(curr.depth)
+      expect(0.5 * gMin * dtAvail * dtAvail).toBeGreaterThan(crossing)
+    }
   })
 
   it('diagnoses riding too tight separately from late flips', () => {

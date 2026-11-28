@@ -126,13 +126,13 @@ export const GAMES: GameDefinition[] = [
     actionLabel: 'FLIP',
     briefing: {
       story: 'A diving bell sinking through a drowned cathedral. Gravity pulls you sideways into one wall, and the only thing you can do is choose which wall.',
-      goal: 'Sink as deep as you can while riding as close to the masonry as you dare. Deeper down, narrow pointed arches and hanging votive censers reward a tight line.',
+      goal: 'Sink as deep as you can while riding as close to the masonry as you dare. Deeper down, pointed arches, off-line censers, narrowed naves, lateral undertows and lantern-only abyssal stretches change the pace.',
       ends: 'You touch the stone. That is the only way to lose.',
       scoring: [
         'Every metre banks 1 point, wherever you are.',
         'Flying close to stone banks far more, scaled by how close you are and by your multiplier.',
         'The multiplier climbs only inside the earning band near a wall. The middle of the shaft earns almost nothing.',
-        'Glowing votive censers sit off the safe line: wall-alcove censers pay 180 × multiplier (+0.65×), and tight spur-hung censers pay 230 × multiplier (+0.85×).',
+        'Glowing votive censers sit off the safe line: wall-alcove censers pay 200 × multiplier (+0.72×), and tight under-spur censers pay 400 × multiplier (+1.1×) for hooking under after clearing the tip.',
         'Flipping resets the multiplier to ×1 — that is what a flip costs.',
       ],
       controls: [

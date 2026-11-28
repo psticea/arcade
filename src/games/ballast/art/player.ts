@@ -283,6 +283,28 @@ function drawGaugeGlow(frame: Frame, state: BallastState, x: number, y: number, 
   glow.restore()
 }
 
+function roundedPill(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  rad: number,
+): void {
+  const r = Math.min(rad, w * 0.5, h * 0.5)
+  ctx.beginPath()
+  ctx.moveTo(x + r, y)
+  ctx.lineTo(x + w - r, y)
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r)
+  ctx.lineTo(x + w, y + h - r)
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h)
+  ctx.lineTo(x + r, y + h)
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r)
+  ctx.lineTo(x, y + r)
+  ctx.quadraticCurveTo(x, y, x + r, y)
+  ctx.closePath()
+}
+
 /**
  * The multiplier ring on the bell, plus the 150 ms double-flip grace telegraph.
  *
@@ -335,7 +357,7 @@ function drawGauge(frame: Frame, state: BallastState, x: number, y: number, r: n
 
   const shownValue = hasGrace ? view.pendingEffective : value
   if (shownValue >= 1.4) {
-    const size = Math.max(11, Math.min(16, Math.round(r * 1.25)))
+    const size = Math.max(12, Math.min(17, Math.round(r * 1.3)))
     const label = hasGrace ? `${shownValue.toFixed(1)}×?` : `${shownValue.toFixed(1)}×`
     const labelY = Math.max(78, y - radius * 1.48 - size * 0.5)
     ctx.save()
@@ -343,11 +365,17 @@ function drawGauge(frame: Frame, state: BallastState, x: number, y: number, r: n
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
     const tw = ctx.measureText(label).width
-    const padX = 7
+    const padX = 8
     const padY = 4
-    ctx.fillStyle = 'rgba(3, 10, 14, 0.68)'
-    ctx.fillRect(x - tw / 2 - padX, labelY - size / 2 - padY, tw + padX * 2, size + padY * 2)
-    ctx.fillStyle = css(hasGrace ? LANTERN_HOT : lanternColor, hasGrace ? 0.82 + grace * 0.18 : 0.98)
+    const pw = tw + padX * 2
+    const ph = size + padY * 2
+    roundedPill(ctx, x - pw / 2, labelY - ph / 2, pw, ph, 6)
+    ctx.fillStyle = 'rgba(2, 9, 14, 0.88)'
+    ctx.fill()
+    ctx.strokeStyle = css(hasGrace ? LANTERN_HOT : lanternColor, 0.78)
+    ctx.lineWidth = 1.2
+    ctx.stroke()
+    ctx.fillStyle = hasGrace ? '#fff7e0' : '#edfff7'
     ctx.fillText(label, x, labelY)
     ctx.restore()
   }
@@ -393,10 +421,10 @@ function drawFlipPulses(frame: Frame, x: number, y: number, r: number): void {
   }
 }
 
-/** Floating world-space feedback for double-flip saves and claimed censers. */
+/** High-contrast floating world-space callouts for double-flip saves and claimed censers. */
 export function drawCallouts(frame: Frame): void {
   const { ctx, view } = frame
-  const size = Math.max(11, Math.min(15, Math.round(frame.scale * 3.5)))
+  const size = Math.max(13, Math.min(17, Math.round(frame.scale * 4.0)))
   ctx.save()
   ctx.font = `700 ${size}px Orbitron, ui-monospace, monospace`
   ctx.textAlign = 'center'
@@ -404,13 +432,20 @@ export function drawCallouts(frame: Frame): void {
   for (const c of view.callouts) {
     if (c.life <= 0) continue
     const t = c.life / c.maxLife
-    const alpha = Math.min(1, t * 2.2)
+    const alpha = Math.min(1, t * 2.5)
     const x = sx(frame, c.x)
     const y = Math.max(76, sy(frame, c.depth))
     const tw = ctx.measureText(c.text).width
-    ctx.fillStyle = `rgba(3,10,14,${0.62 * alpha})`
-    ctx.fillRect(x - tw / 2 - 6, y - size / 2 - 3, tw + 12, size + 6)
-    ctx.fillStyle = css(c.warm ? LANTERN_HOT : LANTERN_COOL, alpha)
+    const pw = tw + 16
+    const ph = size + 10
+    ctx.globalAlpha = alpha
+    roundedPill(ctx, x - pw / 2, y - ph / 2, pw, ph, 6)
+    ctx.fillStyle = 'rgba(2, 9, 14, 0.92)'
+    ctx.fill()
+    ctx.strokeStyle = css(c.warm ? LANTERN_HOT : LANTERN_COOL, 0.88)
+    ctx.lineWidth = 1.3
+    ctx.stroke()
+    ctx.fillStyle = c.warm ? '#fff8e2' : '#ecfff7'
     ctx.fillText(c.text, x, y)
   }
   ctx.restore()
@@ -513,4 +548,58 @@ export function drawDeathDiagnostic(frame: Frame, state: BallastState): void {
   ctx.arc(impactX, y, ringR, 0, Math.PI * 2)
   ctx.stroke()
   ctx.restore()
+
+  // Counterfactual clearing arc: shows the exact earlier flip point and the
+  // safe trajectory that would have threaded past the fatal stone.
+  if (death.counterfactualFound && death.safeArc.length >= 2) {
+    const pts = death.safeArc
+    const count = Math.max(2, Math.round(pts.length * reveal))
+    ctx.save()
+    ctx.strokeStyle = css(LANTERN_COOL, 0.92)
+    ctx.lineWidth = Math.max(2, frame.scale * 0.55)
+    ctx.setLineDash([frame.scale * 1.8, frame.scale * 1.2])
+    ctx.beginPath()
+    for (let i = 0; i < count; i++) {
+      const p = pts[i]!
+      const px = sx(frame, p.x)
+      const py = sy(frame, p.depth)
+      if (i === 0) ctx.moveTo(px, py)
+      else ctx.lineTo(px, py)
+    }
+    ctx.stroke()
+    ctx.setLineDash([])
+
+    // Earlier-flip marker bead + timing badge.
+    const first = pts[0]!
+    const fx = sx(frame, first.x)
+    const fy = Math.max(76, sy(frame, first.depth))
+    ctx.fillStyle = '#edfff7'
+    ctx.beginPath()
+    ctx.arc(fx, fy, Math.max(3.5, frame.scale * 1.15), 0, Math.PI * 2)
+    ctx.fill()
+    ctx.strokeStyle = css(LANTERN_COOL, 0.95)
+    ctx.lineWidth = 1.6
+    ctx.stroke()
+
+    const secText = death.brakeTime < 0.5 ? death.brakeTime.toFixed(2) : death.brakeTime.toFixed(1)
+    const tag = `FLIP −${secText}s`
+    const tagSize = Math.max(11, Math.min(14, Math.round(frame.scale * 3.4)))
+    ctx.font = `700 ${tagSize}px Orbitron, ui-monospace, monospace`
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    const tw = ctx.measureText(tag).width
+    const pw = tw + 14
+    const ph = tagSize + 8
+    const tagX = clamp(fx, sx(frame, 18), sx(frame, 82))
+    const tagY = Math.max(76, fy - ph * 0.9)
+    roundedPill(ctx, tagX - pw / 2, tagY - ph / 2, pw, ph, 5)
+    ctx.fillStyle = 'rgba(2, 9, 14, 0.9)'
+    ctx.fill()
+    ctx.strokeStyle = css(LANTERN_COOL, 0.85)
+    ctx.lineWidth = 1.2
+    ctx.stroke()
+    ctx.fillStyle = '#edfff7'
+    ctx.fillText(tag, tagX, tagY)
+    ctx.restore()
+  }
 }

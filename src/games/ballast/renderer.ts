@@ -4,6 +4,7 @@ import { renderParticles, type Juice } from '../../lib/juice.ts'
 import {
   PROXIMITY_BAND,
   SHAFT_WIDTH,
+  darknessAt,
   distanceToStone,
   visibleObstacles,
   visibleShrines,
@@ -15,6 +16,7 @@ import {
   createStoneTexture,
   createBayAtlas,
   drawBells,
+  drawNarrowButtresses,
   drawShrine,
   drawTooth,
   drawWalls,
@@ -24,6 +26,8 @@ import {
 import {
   createGrain,
   drawCaustics,
+  drawCurrentStreams,
+  drawDarkShroud,
   drawDepthHaze,
   drawDrift,
   drawGodRays,
@@ -59,16 +63,19 @@ import type { Frame } from './art/frame.ts'
  * inside a cathedral should look like.
  */
 
-/** Metres of shaft visible from the top of the viewport to the bottom. */
+/** Metres of shaft visible from top to bottom on portrait phones. */
 const VIEW_METRES = 250
+/** Tighter vertical framing on widescreen desktop so the shaft has bolder presence (~30% wider). */
+const VIEW_METRES_WIDE = 192
 /** The shaft may never take more of the width than this. */
 const MAX_SHAFT_FRACTION = 0.78
 /** The bell sits high in the frame, so most of the screen is what comes next. */
 const PLAYER_SCREEN_FRACTION = 0.34
 
 export function computeShaftScale(width: number, height: number): number {
+  const viewMetres = width > height * 1.1 ? VIEW_METRES_WIDE : VIEW_METRES
   return Math.min(
-    height / VIEW_METRES,
+    height / viewMetres,
     (width * MAX_SHAFT_FRACTION) / SHAFT_WIDTH,
   )
 }
@@ -171,8 +178,10 @@ export function render(
 
   // --- The cathedral ---------------------------------------------------------
   drawWalls(frame, stone, bays, state.pull)
+  drawNarrowButtresses(frame, state.zones)
   drawCaustics(frame)
   drawBells(frame)
+  drawCurrentStreams(frame, state.zones)
 
   const distance = distanceToStone(state)
   for (const obstacle of visibleObstacles(state, 340, 170)) {
@@ -200,8 +209,12 @@ export function render(
   drawSparks(frame)
   drawToll(frame)
 
-  // --- Post (single merged glow blit, then opaque bell so it never washes out)
+  // --- Post (dark stretch shroud, single merged glow blit, then opaque bell) -
   drawVignette(frame)
+  const darkness = darknessAt(state.zones, state.depth)
+  if (darkness > 0.02) {
+    drawDarkShroud(frame, frame.originX + state.x * frame.scale, frame.anchorY, darkness)
+  }
   glow.composite(ctx, width, height, 1)
   if (state.alive) {
     drawPlayer(frame, state)
@@ -209,6 +222,9 @@ export function render(
   renderParticles(ctx, juice.particles)
   drawGrain(frame, grain)
   drawCallouts(frame)
+  if (view.zoneBannerLife > 0.01 && state.alive) {
+    drawZoneBanner(frame)
+  }
 
   if (view.holdFade > 0.01 && state.alive) {
     drawHoldPrompt(frame, state, options.touch === true)
@@ -218,6 +234,51 @@ export function render(
     drawEpitaph(frame, view)
     drawDeathDiagnostic(frame, state)
   }
+}
+
+/** Brief, non-intrusive chapter banner when entering a deep-shaft pace change. */
+function drawZoneBanner(frame: Frame): void {
+  const { ctx, view } = frame
+  const text = view.zoneBannerText
+  if (!text) return
+  const alpha = Math.min(1, view.zoneBannerLife * 1.4, (2.2 - view.zoneBannerLife) * 4.5)
+  if (alpha <= 0.02) return
+
+  const cx = frame.width / 2
+  const cy = Math.max(82, frame.height * 0.14)
+  const size = Math.max(11, Math.min(14, Math.round(frame.width * 0.028)))
+
+  ctx.save()
+  ctx.globalAlpha = alpha
+  ctx.font = `700 ${size}px Orbitron, ui-monospace, monospace`
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  const tw = ctx.measureText(text).width
+  const pw = tw + 24
+  const ph = size + 14
+  const rx = cx - pw / 2
+  const ry = cy - ph / 2
+  const rad = 8
+
+  ctx.beginPath()
+  ctx.moveTo(rx + rad, ry)
+  ctx.lineTo(rx + pw - rad, ry)
+  ctx.quadraticCurveTo(rx + pw, ry, rx + pw, ry + rad)
+  ctx.lineTo(rx + pw, ry + ph - rad)
+  ctx.quadraticCurveTo(rx + pw, ry + ph, rx + pw - rad, ry + ph)
+  ctx.lineTo(rx + rad, ry + ph)
+  ctx.quadraticCurveTo(rx, ry + ph, rx, ry + ph - rad)
+  ctx.lineTo(rx, ry + rad)
+  ctx.quadraticCurveTo(rx, ry, rx + rad, ry)
+  ctx.closePath()
+  ctx.fillStyle = 'rgba(2, 10, 15, 0.86)'
+  ctx.fill()
+  ctx.strokeStyle = css(LANTERN_COOL, 0.65)
+  ctx.lineWidth = 1.2
+  ctx.stroke()
+  ctx.fillStyle = '#ebfff6'
+  ctx.fillText(text, cx, cy)
+  ctx.restore()
 }
 
 /** High-contrast start-hold prompt suspended cleanly in the open shaft. */

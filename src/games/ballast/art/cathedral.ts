@@ -5,7 +5,9 @@ import {
   SHOULDER_ABOVE,
   SHOULDER_BELOW,
   reachAtValue,
+  wallInsetAt,
   type Obstacle,
+  type ShaftZone,
   type Shrine,
 } from '../simulation.ts'
 import { css, shade, GLASS_HUES, EMBER, LANTERN_HOT, type Rgb } from './palette.ts'
@@ -1096,4 +1098,61 @@ export function toothCover(obstacles: readonly Obstacle[], depth: number): numbe
     cover = Math.max(cover, obstacle.reach)
   }
   return clamp(cover / SHAFT_WIDTH, 0, 1)
+}
+
+/**
+ * Stepped masonry buttresses for 'narrow' nave zones.
+ *
+ * Plotted directly from `wallInsetAt`, so the narrowed silhouette matches the
+ * collision edge metre for metre with bright rim-lit inner arrises.
+ */
+export function drawNarrowButtresses(frame: Frame, zones: readonly ShaftZone[]): void {
+  const topDepth = depthAt(frame, -20)
+  const bottomDepth = depthAt(frame, frame.height + 20)
+  const { ctx, palette } = frame
+  const leftEdge = sx(frame, 0)
+  const rightEdge = sx(frame, SHAFT_WIDTH)
+
+  for (const zone of zones) {
+    if (zone.kind !== 'narrow') continue
+    if (zone.endDepth < topDepth || zone.startDepth > bottomDepth) continue
+
+    const d0 = Math.max(zone.startDepth, topDepth)
+    const d1 = Math.min(zone.endDepth, bottomDepth)
+    if (d1 <= d0) continue
+
+    const samples = 24
+    for (const side of ['left', 'right'] as const) {
+      const facing = side === 'left' ? 1 : -1
+      const rootX = side === 'left' ? leftEdge : rightEdge
+
+      ctx.save()
+      ctx.beginPath()
+      ctx.moveTo(rootX, sy(frame, d0))
+      for (let i = 0; i <= samples; i++) {
+        const d = d0 + ((d1 - d0) * i) / samples
+        const inset = wallInsetAt(zones, d) * frame.scale
+        ctx.lineTo(rootX + facing * inset, sy(frame, d))
+      }
+      ctx.lineTo(rootX, sy(frame, d1))
+      ctx.closePath()
+      ctx.fillStyle = shade(palette.stone, -0.18)
+      ctx.fill()
+
+      // Carved inner arris line so the narrowed wall boundary reads cleanly in greyscale.
+      ctx.beginPath()
+      for (let i = 0; i <= samples; i++) {
+        const d = d0 + ((d1 - d0) * i) / samples
+        const inset = wallInsetAt(zones, d) * frame.scale
+        const px = rootX + facing * inset
+        const py = sy(frame, d)
+        if (i === 0) ctx.moveTo(px, py)
+        else ctx.lineTo(px, py)
+      }
+      ctx.strokeStyle = css(palette.rim, 0.72)
+      ctx.lineWidth = Math.max(1.5, frame.scale * 0.48)
+      ctx.stroke()
+      ctx.restore()
+    }
+  }
 }

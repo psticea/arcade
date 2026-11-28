@@ -153,8 +153,8 @@ const ballast: GameModule = {
           // Suppress "x1.0 HELD" when the saved multiplier rounds to 1.0, and
           // offset the badge away from the bell and pull chevrons.
           if (heldMult >= 1.15) {
-            const awayX = state.x + (state.pull === 'right' ? -18 : 18)
-            pushCallout(view, `×${heldMult.toFixed(1)} HELD`, awayX, state.depth - 22, true)
+            const awayX = state.x + (state.pull === 'right' ? -22 : 22)
+            pushCallout(view, `×${heldMult.toFixed(1)} HELD`, awayX, state.depth - 26, true)
           }
         }
         if (events.shrineClaimed) {
