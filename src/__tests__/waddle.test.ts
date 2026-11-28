@@ -429,6 +429,12 @@ describe('WADDLE family', () => {
     expect(paid?.points).toBe(POINTS.delivery * (paid?.count ?? 0) ** 2)
     expect(state.trip).toBe(0)
     expect(state.line.length).toBe(3 - (paid?.count ?? 0))
+    // Walking on up through the stragglers never stacks two of them on one square.
+    for (let i = 0; i < 4; i++) {
+      hop(state, UP)
+      const squares = state.line.map((d) => `${d.x},${d.y}`)
+      expect(new Set(squares).size).toBe(squares.length)
+    }
   })
 
   it('getting everyone home clears the level, and the next one is faster', () => {

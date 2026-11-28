@@ -563,9 +563,11 @@ function advanceLine(state: WaddleState, time: number): void {
   }
   let leadX = state.duck.fromX
   let leadY = state.duck.fromY
-  // Already stepping into the square Mama is leaving (she called them into the pond): don't step twice.
-  if (first.hop < 1 && first.y === leadY && Math.abs(first.x - leadX) < 1e-6) return
   for (const dl of line) {
+    // Already on (or stepping into) that square — say Mama called them into the
+    // pond and then walked back out through them. It stays, and so does everyone
+    // behind it, rather than hopping in place and bunching up.
+    if (dl.y === leadY && Math.abs(dl.x - leadX) < 1e-6) return
     const nextX = dl.x
     const nextY = dl.y
     const pos = hopperPosition(dl)

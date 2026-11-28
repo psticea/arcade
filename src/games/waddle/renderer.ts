@@ -7,7 +7,7 @@ import type { Juice } from '../../lib/juice.ts'
 import { clamp } from '../../lib/math.ts'
 import * as P from './art/palette.ts'
 import { drawFrame, drawWater, paintScenery, paintVeil, type Layout } from './art/scenery.ts'
-import { drawCar, drawLog, drawTruck, drawTurtles, ink } from './art/traffic.ts'
+import { bubble, drawCar, drawLog, drawTruck, drawTurtles, ink } from './art/traffic.ts'
 import { drawDuckling, drawHeart, drawMama, drawNest, type Facing, type MamaMood } from './art/family.ts'
 import {
   drawBanner, drawParticles, drawPopups, updateParticles,
@@ -295,13 +295,17 @@ function drawLineDuckling(ctx: CanvasRenderingContext2D, state: WaddleState, vie
   // Freshly picked up: still in the nest, peeking out beside Mama.
   const nudge = dl.fresh ? -0.3 : 0
   const swimming = !hopping && dl.y === POND_ROW
-  drawDuckling(ctx, (pos.x + 0.5 + nudge) * T, (pos.y + 0.6) * T, T * 0.2, {
+  const scared = danger(state, dl)
+  const x = (pos.x + 0.5 + nudge) * T
+  const y = (pos.y + 0.6) * T
+  drawDuckling(ctx, x, y, T * 0.2, {
     facingLeft: view.lineLeft.get(dl.nest) ?? false,
-    mood: danger(state, dl) ? 'scared' : 'following',
+    mood: scared ? 'scared' : 'following',
     time: view.time + dl.nest * 0.9,
     lift,
     swimming,
   })
+  if (scared) bubble(ctx, x + T * 0.12, y - T * 0.5 - lift, T * 0.12, '!', T)
 }
 
 function facingOf(state: WaddleState): Facing {
