@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import { createRng } from '../lib/prng.ts'
 import {
-  COLS, FLAP_RECHARGE, HOP_PER_DUCKLING, HOP_TIME, MAX_CARRY, MEDIAN_ROW, NEST_COLS, NEST_ROW, POINTS,
-  POND_ROW, clearBonus, createState, laneAt, levelParams, setupLevel, step, supportAt,
+  BUMP_TIME, COLS, FINAL_BUMP_TIME, FLAP_RECHARGE, HOP_PER_DUCKLING, MEDIAN_ROW, NEST_COLS, NEST_ROW, POINTS, POND_ROW, RING,
+  clearBonus, createState, flapTarget, gapBounds, hopTime, laneAt, levelParams, setupLevel, step, supportAt,
   type Dir, type WaddleEvents, type WaddleInput, type WaddleState,
 } from '../games/waddle/simulation.ts'
 
@@ -12,6 +12,7 @@ const UP: Dir = { x: 0, y: -1 }
 const DOWN: Dir = { x: 0, y: 1 }
 const LEFT: Dir = { x: -1, y: 0 }
 const RIGHT: Dir = { x: 1, y: 0 }
+const MID = Math.floor(COLS / 2)
 
 function playing(seed = 1): WaddleState {
   const state = createState(createRng(seed))
@@ -22,6 +23,12 @@ function playing(seed = 1): WaddleState {
 /** Empty every lane so a test controls exactly what Mama meets. */
 function clearLanes(state: WaddleState): void {
   for (const lane of state.lanes) lane.things = []
+}
+
+function place(state: WaddleState, x: number, y: number): void {
+  const d = state.duck
+  d.x = d.fromX = x
+  d.y = d.fromY = y
 }
 
 function run(state: WaddleState, seconds: number, input: WaddleInput = NONE, seed = 3): WaddleEvents[] {
@@ -50,31 +57,50 @@ function bridgeRiver(state: WaddleState): void {
   }
 }
 
+/** Mama standing on the first nest with its duckling just picked up. */
+function withDuckling(): WaddleState {
+  const state = playing()
+  clearLanes(state)
+  bridgeRiver(state)
+  place(state, NEST_COLS[0], NEST_ROW + 1)
+  hop(state, UP)
+  return state
+}
+
+function parkCar(state: WaddleState, row: number, x: number): void {
+  const lane = laneAt(state, row)
+  if (!lane) throw new Error(`no lane on row ${row}`)
+  lane.speed = 0
+  lane.things = [{ x, len: 1, dives: false, phase: 0, look: 0 }]
+}
+
 describe('WADDLE board', () => {
-  it('starts with Mama in the pond and six ducklings waiting', () => {
+  it('starts with Mama in the pond and every duckling waiting', () => {
     const state = playing()
     expect(state.duck.y).toBe(POND_ROW)
     expect(state.nests).toEqual(NEST_COLS.map(() => 'waiting'))
-    expect(state.carried).toEqual([])
+    expect(state.line).toEqual([])
   })
 
-  it('every lane has room to cross: road gaps wide enough, river gaps a hop or less', () => {
+  it('every gap in every lane, including the one across the wrap, stays inside its bounds', () => {
     for (let seed = 0; seed < 20; seed++) {
-      for (let level = 1; level <= 8; level++) {
+      for (let level = 1; level <= 10; level++) {
         const rng = createRng(seed)
         const state = createState(rng)
         state.level = level
         setupLevel(state, rng)
         for (const lane of state.lanes) {
+          const { min, max } = gapBounds(lane.kind, level)
           const things = [...lane.things].sort((a, b) => a.x - b.x)
-          for (let i = 1; i < things.length; i++) {
-            const prev = things[i - 1]
-            const cur = things[i]
-            if (!prev || !cur) continue
-            const gap = cur.x - (prev.x + prev.len)
-            if (lane.kind === 'car' || lane.kind === 'truck') expect(gap).toBeGreaterThanOrEqual(levelParams(level).roadGap - 1e-9)
-            else expect(gap).toBeLessThanOrEqual(3.4 + 1e-9)
-          }
+          expect(things.length).toBeGreaterThan(0)
+          things.forEach((cur, i) => {
+            const next = things[(i + 1) % things.length]
+            if (!next) return
+            const nextX = i + 1 < things.length ? next.x : next.x + RING
+            const gap = nextX - (cur.x + cur.len)
+            expect(gap).toBeGreaterThanOrEqual(min - 1e-9)
+            expect(gap).toBeLessThanOrEqual(max + 1e-9)
+          })
         }
       }
     }
@@ -91,12 +117,12 @@ describe('WADDLE hopping', () => {
     expect(state.duck.y).toBeLessThan(POND_ROW - 2)
   })
 
-  it('cannot hop off the board', () => {
+  it('cannot hop off the board, and bumping the edge says so', () => {
     const state = playing()
     clearLanes(state)
-    hop(state, DOWN)
+    expect(hop(state, DOWN).some((e) => e.bonked)).toBe(true)
     expect(state.duck.y).toBe(POND_ROW)
-    state.duck.x = state.duck.fromX = 0
+    place(state, 0, POND_ROW)
     hop(state, LEFT)
     expect(state.duck.x).toBe(0)
   })
@@ -109,18 +135,29 @@ describe('WADDLE hopping', () => {
     step(state, { dx: 0, dy: 0, turn: RIGHT }, DT, rng)
     run(state, 0.5)
     expect(state.duck.y).toBe(POND_ROW - 1)
-    expect(state.duck.x).toBe(Math.floor(COLS / 2) + 1)
+    expect(state.duck.x).toBe(MID + 1)
+  })
+
+  it('a press during the ready beat is kept for the first hop', () => {
+    const state = createState(createRng(1))
+    clearLanes(state)
+    expect(state.phase).toBe('ready')
+    step(state, { dx: 0, dy: 0, turn: UP }, DT, createRng(1))
+    run(state, 2)
+    expect(state.duck.y).toBe(POND_ROW - 1)
   })
 
   it('a flap covers two squares and recharges', () => {
     const state = playing()
     clearLanes(state)
     const rng = createRng(6)
+    expect(flapTarget(state)).toEqual({ x: MID, y: POND_ROW - 2 })
     const e = step(state, { dx: 0, dy: 0, flap: true }, DT, rng)
     expect(e.flapped).toBe(true)
     run(state, 0.4)
     expect(state.duck.y).toBe(POND_ROW - 2)
     expect(state.flap).toBeLessThan(1)
+    expect(flapTarget(state)).toBeNull()
     run(state, FLAP_RECHARGE)
     expect(state.flap).toBe(1)
   })
@@ -128,12 +165,8 @@ describe('WADDLE hopping', () => {
   it('a flap sails over a car in the square between', () => {
     const state = playing()
     clearLanes(state)
-    state.duck.x = state.duck.fromX = 6
-    state.duck.y = state.duck.fromY = MEDIAN_ROW + 1
-    const lane = laneAt(state, MEDIAN_ROW + 2)
-    if (!lane) throw new Error('no lane')
-    lane.speed = 0
-    lane.things = [{ x: 5.5, len: 1, dives: false, phase: 0, look: 0 }]
+    place(state, MID, MEDIAN_ROW + 1)
+    parkCar(state, MEDIAN_ROW + 2, MID - 0.5)
     state.duck.facing = DOWN
     const rng = createRng(7)
     step(state, { dx: 0, dy: 0, flap: true }, DT, rng)
@@ -141,44 +174,78 @@ describe('WADDLE hopping', () => {
     expect(log.some((e) => e.bumped)).toBe(false)
     expect(state.duck.y).toBe(MEDIAN_ROW + 3)
   })
+
+  it('a flap toward a side edge shortens to one square, as it does at the top and bottom', () => {
+    const state = playing()
+    clearLanes(state)
+    place(state, 1, POND_ROW)
+    state.duck.facing = LEFT
+    expect(flapTarget(state)).toEqual({ x: 0, y: POND_ROW })
+    const e = step(state, { dx: 0, dy: 0, flap: true }, DT, createRng(1))
+    expect(e.flapped).toBe(true)
+    run(state, 0.4)
+    expect(state.duck.x).toBe(0)
+  })
+
+  it('hopping off a moving log onto the bank lands on a whole square', () => {
+    const state = playing()
+    clearLanes(state)
+    const lane = laneAt(state, MEDIAN_ROW - 1)
+    if (!lane) throw new Error('no lane')
+    lane.things = [{ x: 0, len: COLS, dives: false, phase: 0, look: 0 }]
+    place(state, 3.37, MEDIAN_ROW - 1)
+    hop(state, DOWN)
+    expect(state.duck.y).toBe(MEDIAN_ROW)
+    expect(Number.isInteger(state.duck.x)).toBe(true)
+    run(state, 0.5)
+    expect(Number.isInteger(state.duck.x)).toBe(true)
+  })
 })
 
 describe('WADDLE dangers', () => {
-  it('a car bumps Mama, costs a life, and sends carried ducklings back', () => {
-    const state = playing()
+  it('a car bumps Mama, costs a life, and the whole line runs back to the nests', () => {
+    const state = withDuckling()
+    hop(state, RIGHT)
+    hop(state, RIGHT)
+    expect(state.line.length).toBe(2)
     clearLanes(state)
-    state.carried = [0, 1]
-    state.nests[0] = 'carried'
-    state.nests[1] = 'carried'
-    const lane = laneAt(state, POND_ROW - 1)
-    if (!lane) throw new Error('no lane')
-    lane.speed = 0
-    lane.things = [{ x: 5.8, len: 1, dives: false, phase: 0, look: 0 }]
+    place(state, MID, POND_ROW)
+    parkCar(state, POND_ROW - 1, MID - 0.2)
     const lives = state.lives
     const log = hop(state, UP)
     const bump = log.find((e) => e.bumped)?.bumped
     expect(bump?.cause).toBe('car')
-    expect(bump?.lost).toBe(2)
+    expect(bump?.scattered.length).toBe(2)
     expect(state.lives).toBe(lives - 1)
     expect(state.nests[0]).toBe('waiting')
-    expect(state.carried).toEqual([])
+    expect(state.nests[1]).toBe('waiting')
+    expect(state.line).toEqual([])
+  })
+
+  it('a routine bump is brief, and only the last one lingers', () => {
+    expect(BUMP_TIME).toBeLessThanOrEqual(1)
+    expect(FINAL_BUMP_TIME).toBeGreaterThan(BUMP_TIME)
+    const state = playing()
+    clearLanes(state)
+    place(state, MID, MEDIAN_ROW)
+    const first = hop(state, UP).find((e) => e.bumped)?.bumped
+    expect(first?.final).toBe(false)
+    run(state, BUMP_TIME + 0.05)
+    expect(state.phase).toBe('play')
   })
 
   it('open water sweeps Mama away; a log carries her along', () => {
     const swept = playing()
     clearLanes(swept)
-    swept.duck.x = swept.duck.fromX = 6
-    swept.duck.y = swept.duck.fromY = MEDIAN_ROW
-    const log = hop(swept, UP)
-    expect(log.find((e) => e.bumped)?.bumped?.cause).toBe('rapids')
+    place(swept, MID, MEDIAN_ROW)
+    expect(hop(swept, UP).find((e) => e.bumped)?.bumped?.cause).toBe('rapids')
 
     const riding = playing()
     clearLanes(riding)
-    riding.duck.x = riding.duck.fromX = 6
-    riding.duck.y = riding.duck.fromY = MEDIAN_ROW
+    place(riding, MID, MEDIAN_ROW)
     const lane = laneAt(riding, MEDIAN_ROW - 1)
     if (!lane) throw new Error('no lane')
-    lane.things = [{ x: 4, len: 5, dives: false, phase: 0, look: 0 }]
+    lane.things = [{ x: 2, len: 5, dives: false, phase: 0, look: 0 }]
     hop(riding, UP)
     expect(riding.phase).toBe('play')
     const x = riding.duck.x
@@ -193,8 +260,7 @@ describe('WADDLE dangers', () => {
     const lane = laneAt(state, MEDIAN_ROW - 1)
     if (!lane) throw new Error('no lane')
     lane.things = [{ x: -10, len: 40, dives: false, phase: 0, look: 0 }]
-    state.duck.x = state.duck.fromX = lane.dir > 0 ? COLS - 2 : 1
-    state.duck.y = state.duck.fromY = MEDIAN_ROW - 1
+    place(state, lane.dir > 0 ? COLS - 2 : 1, MEDIAN_ROW - 1)
     const log = run(state, 3)
     expect(log.some((e) => e.bumped?.cause === 'rapids')).toBe(true)
   })
@@ -205,9 +271,8 @@ describe('WADDLE dangers', () => {
     const lane = laneAt(state, 2)
     if (!lane) throw new Error('no lane')
     lane.speed = 0
-    lane.things = [{ x: 5, len: 3, dives: true, phase: 0, look: 0 }]
-    state.duck.x = state.duck.fromX = 6
-    state.duck.y = state.duck.fromY = 2
+    lane.things = [{ x: 3, len: 3, dives: true, phase: 0, look: 0 }]
+    place(state, 4, 2)
     const log = run(state, 5)
     expect(log.some((e) => e.bumped?.cause === 'rapids')).toBe(true)
   })
@@ -216,8 +281,8 @@ describe('WADDLE dangers', () => {
     const state = playing()
     state.lives = 1
     clearLanes(state)
-    state.duck.y = state.duck.fromY = MEDIAN_ROW
-    hop(state, UP)
+    place(state, MID, MEDIAN_ROW)
+    expect(hop(state, UP).find((e) => e.bumped)?.bumped?.final).toBe(true)
     const log = run(state, 2)
     expect(log.some((e) => e.gameOver)).toBe(true)
     expect(state.phase).toBe('over')
@@ -225,45 +290,155 @@ describe('WADDLE dangers', () => {
 })
 
 describe('WADDLE family', () => {
-  it('picks up a duckling by landing on its nest, up to three, and gets slower', () => {
-    const state = playing()
-    clearLanes(state)
-    state.duck.x = state.duck.fromX = NEST_COLS[0]
-    state.duck.y = state.duck.fromY = NEST_ROW + 1
-    bridgeRiver(state)
-    const log = hop(state, UP)
-    expect(log.find((e) => e.pickedUp)?.pickedUp?.nest).toBe(0)
-    expect(state.carried).toEqual([0])
-    for (let i = 0; i < 8; i++) hop(state, RIGHT)
-    expect(state.carried.length).toBe(MAX_CARRY)
-    expect(state.nests.filter((s) => s === 'waiting').length).toBe(NEST_COLS.length - MAX_CARRY)
-    const rng = createRng(8)
-    step(state, { dx: 0, dy: 0, turn: DOWN }, DT, rng)
-    expect(state.duck.hopTime).toBeCloseTo(HOP_TIME + HOP_PER_DUCKLING * MAX_CARRY)
+  it('landing on a nest adds its duckling to the line, which then follows in Mama\'s footsteps', () => {
+    const state = withDuckling()
+    expect(state.line.map((d) => d.nest)).toEqual([0])
+    expect(state.nests[0]).toBe('following')
+    // The duckling sits tight on its nest for Mama's first step, then trails her.
+    hop(state, RIGHT)
+    expect([state.line[0]?.x, state.line[0]?.y]).toEqual([0, NEST_ROW])
+    hop(state, RIGHT)
+    // Landing on the next nest puts its duckling first; the older one has stepped into Mama's last square.
+    expect(state.line.map((d) => d.nest)).toEqual([1, 0])
+    expect([state.line[1]?.x, state.line[1]?.y]).toEqual([1, NEST_ROW])
+    hop(state, DOWN)
+    // Nearest first: the new duckling right behind Mama, the older one behind it.
+    expect([state.line[0]?.x, state.line[0]?.y]).toEqual([2, NEST_ROW])
+    expect([state.line[1]?.x, state.line[1]?.y]).toEqual([1, NEST_ROW])
   })
 
-  it('delivering pays the square of the family size', () => {
-    for (const n of [1, 2, 3]) {
+  it('a car that catches a duckling sends it home to its nest, and Mama keeps her life', () => {
+    const state = withDuckling()
+    clearLanes(state)
+    place(state, MID, POND_ROW - 2)
+    const dl = state.line[0]
+    if (!dl) throw new Error('no duckling')
+    dl.fresh = false
+    dl.x = dl.fromX = MID
+    dl.y = dl.fromY = POND_ROW - 3
+    hop(state, DOWN)
+    expect(state.line[0]?.y).toBe(POND_ROW - 2)
+    parkCar(state, POND_ROW - 2, MID)
+    const lives = state.lives
+    const log = run(state, 0.1)
+    const lost = log.flatMap((e) => e.lost ?? [])
+    expect(lost.map((l) => l.nest)).toEqual([0])
+    expect(lost[0]?.cause).toBe('car')
+    expect(state.lives).toBe(lives)
+    expect(state.phase).toBe('play')
+    expect(state.nests[0]).toBe('waiting')
+    expect(state.line).toEqual([])
+  })
+
+  it('a hit breaks the line: the caught duckling and everyone behind it run home, the ones ahead stay', () => {
+    const state = playing()
+    clearLanes(state)
+    place(state, MID, POND_ROW - 1)
+    state.line = [0, 1, 2].map((i) => ({
+      x: MID, y: POND_ROW - 2 - i, fromX: MID, fromY: POND_ROW - 2 - i, hop: 1, hopTime: 0.13, flying: false, nest: i, fresh: false,
+    }))
+    for (let i = 0; i < 3; i++) state.nests[i] = 'following'
+    parkCar(state, POND_ROW - 3, MID)
+    const lost = run(state, 0.05).flatMap((e) => e.lost ?? [])
+    expect(lost.map((l) => [l.nest, l.hit])).toEqual([[1, true], [2, false]])
+    expect(state.line.map((d) => d.nest)).toEqual([0])
+    expect(state.nests).toEqual(['following', 'waiting', 'waiting', 'waiting', 'waiting'])
+  })
+
+  it('a bigger family waddles slower', () => {
+    const state = playing()
+    clearLanes(state)
+    const alone = hopTime(state)
+    state.line = [0, 1, 2].map((i) => ({
+      x: MID, y: POND_ROW, fromX: MID, fromY: POND_ROW, hop: 1, hopTime: 0.13, flying: false, nest: i, fresh: false,
+    }))
+    expect(hopTime(state)).toBeCloseTo(alone + 3 * HOP_PER_DUCKLING)
+    step(state, { dx: 0, dy: 0, turn: UP }, DT, createRng(1))
+    expect(state.duck.hopTime).toBeCloseTo(alone + 3 * HOP_PER_DUCKLING)
+  })
+
+  it('in the pond the line waddles in after Mama and pays the square of the family size', () => {
+    for (const n of [1, 2, 3, 5]) {
       const state = playing()
       clearLanes(state)
-      state.duck.y = state.duck.fromY = POND_ROW - 1
-      state.carried = Array.from({ length: n }, (_, i) => i)
-      for (let i = 0; i < n; i++) state.nests[i] = 'carried'
-      const log = hop(state, DOWN)
-      const d = log.find((e) => e.delivered)?.delivered
-      expect(d?.points).toBe(POINTS.delivery * n * n)
+      place(state, MID, POND_ROW - 1)
+      state.line = Array.from({ length: n }, (_, i) => ({
+        x: MID, y: POND_ROW - 2 - i, fromX: MID, fromY: POND_ROW - 2 - i, hop: 1, hopTime: 0.13, flying: false, nest: i, fresh: false,
+      }))
+      for (let i = 0; i < n; i++) state.nests[i] = 'following'
+      const log = [...hop(state, DOWN), ...run(state, 2)]
+      const arrivals = log.flatMap((e) => e.arrived ?? [])
+      expect(arrivals.map((a) => a.count)).toEqual(Array.from({ length: n }, (_, i) => i + 1))
+      const delivered = log.filter((e) => e.delivered)
+      expect(delivered.length).toBe(1)
+      expect(delivered[0]?.delivered?.points).toBe(POINTS.delivery * n * n)
       expect(state.nests.filter((s) => s === 'home').length).toBe(n)
     }
+  })
+
+  it('a duckling lost on the way leaves the trip paying only for those who made it', () => {
+    const state = playing()
+    clearLanes(state)
+    place(state, MID, POND_ROW - 1)
+    state.line = [0, 1, 2].map((i) => ({
+      x: MID, y: POND_ROW - 2 - i, fromX: MID, fromY: POND_ROW - 2 - i, hop: 1, hopTime: 0.13, flying: false, nest: i, fresh: false,
+    }))
+    for (let i = 0; i < 3; i++) state.nests[i] = 'following'
+    // The last duckling will have to cross this car's lane.
+    const lane = laneAt(state, POND_ROW - 3)
+    if (!lane) throw new Error('no lane')
+    lane.speed = 0
+    lane.things = [{ x: MID + 0.6, len: 1, dives: false, phase: 0, look: 0 }]
+    const log = [...hop(state, DOWN), ...run(state, 2)]
+    expect(log.flatMap((e) => e.lost ?? []).length).toBeGreaterThanOrEqual(1)
+    const paid = log.find((e) => e.delivered)?.delivered
+    expect(paid?.count).toBeLessThan(3)
+    expect(paid?.points).toBe(POINTS.delivery * (paid?.count ?? 0) ** 2)
+  })
+
+  it('a bump in the same moment the last duckling gets home still clears the level', () => {
+    const state = playing()
+    clearLanes(state)
+    place(state, MID, POND_ROW)
+    state.duck.facing = UP
+    state.nests = ['following', 'home', 'home', 'home', 'home']
+    state.line = [{ x: MID, y: POND_ROW - 1, fromX: MID, fromY: POND_ROW - 1, hop: 1, hopTime: 0.13, flying: false, nest: 0, fresh: false }]
+    parkCar(state, POND_ROW - 2, MID)
+    const rng = createRng(2)
+    const log = [step(state, { dx: 0, dy: 0, flap: true }, DT, rng), ...run(state, 0.5)]
+    expect(log.some((e) => e.levelClear)).toBe(true)
+    expect(log.some((e) => e.bumped)).toBe(false)
+    expect(state.phase).toBe('clear')
+  })
+
+  it('walking back out of the pond pays the trip so far; stragglers start a new one', () => {
+    const state = playing()
+    clearLanes(state)
+    place(state, MID, POND_ROW)
+    state.line = [0, 1, 2].map((i) => ({
+      x: MID, y: POND_ROW - 1 - i, fromX: MID, fromY: POND_ROW - 1 - i, hop: 1, hopTime: 0.13, flying: false, nest: i, fresh: false,
+    }))
+    for (let i = 0; i < 3; i++) state.nests[i] = 'following'
+    const rng = createRng(3)
+    let arrived = 0
+    for (let i = 0; i < 200 && arrived === 0; i++) arrived += step(state, NONE, DT, rng).arrived?.length ?? 0
+    const log = [...hop(state, UP), ...run(state, 0.3)]
+    const paid = log.find((e) => e.delivered)?.delivered
+    expect(paid).toBeDefined()
+    expect(paid?.count).toBeLessThan(3)
+    expect(paid?.points).toBe(POINTS.delivery * (paid?.count ?? 0) ** 2)
+    expect(state.trip).toBe(0)
+    expect(state.line.length).toBe(3 - (paid?.count ?? 0))
   })
 
   it('getting everyone home clears the level, and the next one is faster', () => {
     const state = playing()
     clearLanes(state)
-    state.duck.y = state.duck.fromY = POND_ROW - 1
+    place(state, MID, POND_ROW - 1)
     state.nests = state.nests.map(() => 'home')
-    state.nests[0] = 'carried'
-    state.carried = [0]
-    const log = hop(state, DOWN)
+    state.nests[0] = 'following'
+    state.line = [{ x: MID, y: POND_ROW - 2, fromX: MID, fromY: POND_ROW - 2, hop: 1, hopTime: 0.13, flying: false, nest: 0, fresh: false }]
+    const log = [...hop(state, DOWN), ...run(state, 1)]
     expect(log.some((e) => e.levelClear)).toBe(true)
     let started: number | undefined
     const rng = createRng(9)
@@ -300,21 +475,51 @@ describe('WADDLE determinism', () => {
 })
 
 /**
- * A cautious bot: whenever Mama is standing still, try every move in a copy of
- * the game and keep only the ones that survive the next half second, then take
- * the one that gets closest to where she is going.
+ * A lookahead bot. Whenever Mama is standing still it tries every move in a
+ * copy of the game, throws away the ones that get her bumped in the next half
+ * second, and takes the one that gets closest to where she is going — with a
+ * penalty for each duckling the move would cost.
+ *
+ * It fetches up to `family` ducklings per trip, then heads home.
  */
-function botMove(state: WaddleState): WaddleInput {
-  const d = state.duck
-  const waiting = state.nests.map((s, i) => (s === 'waiting' ? i : -1)).filter((i) => i >= 0)
-  const fetching = state.carried.length < Math.min(MAX_CARRY, state.carried.length + waiting.length) && waiting.length > 0
-  let tx = Math.floor(COLS / 2)
-  let ty = POND_ROW
-  if (fetching) {
-    ty = NEST_ROW
-    tx = waiting.map((i) => NEST_COLS[i] ?? 0).sort((a, b) => Math.abs(a - d.x) - Math.abs(b - d.x))[0] ?? tx
-  }
+const BOT_DT = 1 / 60
+const LOOK_DT = BOT_DT
 
+function playBot(seed: number, family: number, level = 1, seconds = 240) {
+  const rng = createRng(seed)
+  const state = createState(rng)
+  state.level = level
+  setupLevel(state, rng)
+  let fetching = true
+  let cleared = false
+  let cooldown = 0
+  for (let i = 0; i < seconds / BOT_DT && state.phase !== 'over' && !cleared; i++) {
+    let input = NONE
+    const waiting = state.nests.map((s, n) => (s === 'waiting' ? n : -1)).filter((n) => n >= 0)
+    if (fetching && (state.line.length >= family || waiting.length === 0)) fetching = false
+    if (!fetching && state.line.length === 0 && waiting.length > 0) fetching = true
+    if (state.phase === 'play' && state.duck.hop >= 1 && cooldown <= 0) {
+      input = botMove(state, fetching, waiting)
+      cooldown = input.turn ? 0 : 3
+    }
+    cooldown -= 1
+    const e = step(state, input, BOT_DT, rng)
+    if (e.levelClear) cleared = true
+  }
+  return { cleared, time: state.levelTime, score: state.score, lost: state.stats.lost, bumps: state.stats.bumps, delivered: state.stats.delivered }
+}
+
+function botMove(state: WaddleState, fetching: boolean, waiting: number[]): WaddleInput {
+  const d = state.duck
+  // Cross the river away from the edges, where logs carry you off; walk the safe bank to the nest.
+  const inland = (x: number) => Math.max(2, Math.min(COLS - 3, x))
+  let tx = inland(Math.round(d.x))
+  let ty = POND_ROW
+  if (fetching && waiting.length > 0) {
+    ty = NEST_ROW
+    const nest = waiting.map((n) => NEST_COLS[n] ?? 0).sort((a, b) => Math.abs(a - d.x) - Math.abs(b - d.x))[0] ?? tx
+    tx = d.y === NEST_ROW ? nest : inland(nest)
+  }
   const options: (Dir | null)[] = [UP, DOWN, LEFT, RIGHT, null]
   let best: Dir | null = null
   let bestCost = Infinity
@@ -322,10 +527,11 @@ function botMove(state: WaddleState): WaddleInput {
     const copy = structuredClone(state)
     const rng = createRng(1)
     let bumped = false
-    step(copy, { dx: 0, dy: 0, turn: dir }, DT, rng)
-    for (let i = 0; i < 70 && !bumped; i++) bumped = step(copy, NONE, DT, rng).bumped !== undefined || copy.phase !== 'play'
-    if (bumped && copy.phase !== 'clear') continue
-    const cost = Math.abs(copy.duck.y - ty) * 3 + Math.abs(copy.duck.x - tx) + (dir === null ? 0.5 : 0)
+    step(copy, { dx: 0, dy: 0, turn: dir }, LOOK_DT, rng)
+    for (let i = 0; i < 36 && !bumped; i++) bumped = step(copy, NONE, LOOK_DT, rng).bumped !== undefined || copy.phase === 'bumped'
+    if (bumped) continue
+    const lost = copy.stats.lost - state.stats.lost
+    const cost = Math.abs(copy.duck.y - ty) * 3 + Math.abs(copy.duck.x - tx) + (dir === null ? 0.5 : 0) + lost * 4
     if (cost < bestCost) {
       bestCost = cost
       best = dir
@@ -334,28 +540,25 @@ function botMove(state: WaddleState): WaddleInput {
   return { dx: 0, dy: 0, turn: best }
 }
 
-function playBot(seed: number, seconds: number) {
-  const rng = createRng(seed)
-  const state = createState(rng)
-  let cleared = false
-  let cooldown = 0
-  for (let i = 0; i < seconds / DT && state.phase !== 'over' && !cleared; i++) {
-    let input = NONE
-    if (state.phase === 'play' && state.duck.hop >= 1 && cooldown <= 0) {
-      input = botMove(state)
-      cooldown = input.turn ? 0 : 4
-    }
-    cooldown -= 1
-    const e = step(state, input, DT, rng)
-    if (e.levelClear) cleared = true
-  }
-  return { state, cleared }
-}
-
 describe('WADDLE playability', () => {
   it('a cautious bot gets the whole family home on level 1 on most seeds', () => {
-    const results = Array.from({ length: 20 }, (_, seed) => playBot(seed, 240))
-    const cleared = results.filter((r) => r.cleared).length
-    expect(cleared).toBeGreaterThanOrEqual(14)
+    const results = Array.from({ length: 20 }, (_, seed) => playBot(seed, 2))
+    expect(results.filter((r) => r.cleared).length).toBeGreaterThanOrEqual(14)
+  })
+
+  it('no family size dominates: the best line length changes with the traffic', () => {
+    const seeds = Array.from({ length: 10 }, (_, seed) => seed)
+    const sum = (rs: ReturnType<typeof playBot>[], k: 'lost' | 'score' | 'time') => rs.reduce((a, r) => a + r[k], 0)
+    const at = (level: number, family: number) => seeds.map((s) => playBot(s, family, level))
+    const calm = { one: at(1, 1), two: at(1, 2), five: at(1, 5) }
+    const busy = { two: at(7, 2), five: at(7, 5) }
+    // Single file is the safe choice: it barely loses anyone, but scores least.
+    expect(sum(calm.one, 'lost')).toBeLessThan(sum(calm.five, 'lost'))
+    expect(sum(calm.one, 'score')).toBeLessThan(sum(calm.two, 'score'))
+    // The full line costs far more ducklings, and even in calm traffic it is not the quickest way home...
+    expect(sum(calm.five, 'lost')).toBeGreaterThan(sum(calm.two, 'lost') + seeds.length)
+    expect(sum(calm.five, 'time')).toBeGreaterThan(sum(calm.two, 'time'))
+    // ...and in busy traffic a shorter line outscores it.
+    expect(sum(busy.two, 'score')).toBeGreaterThan(sum(busy.five, 'score'))
   })
 })

@@ -71,20 +71,29 @@ while you draw they go and wait where you left — come back somewhere else. Lev
 Modes: **ARCADE**, and **DAILY** (everyone plays the same boards).
 
 ### WADDLE — *bring the ducklings home*
-Frogger, with a family. Mama Duck lives in the pond at the bottom; her six
-ducklings wait in nests on the far bank, across a busy road and a river of
-rapids. Hop over, land on a nest to pick a duckling up, and hop back into the
-pond to bring it home. Cars and trucks bump you; in the river only logs and
-turtles hold you up, and some turtles dive.
+Frogger, with a family. Mama Duck lives in the pond at the bottom; her five
+ducklings wait in nests on the far bank, across a river of rapids and a busy
+road. Hop over and land on a nest: that duckling joins a line that follows in
+Mama's exact footsteps. Lead the line back and it waddles into the pond after
+her. Cars and trucks bump Mama; in the river only logs and turtles hold her up,
+and some turtles dive.
 
-The gamble is on Mama's back: she can carry up to three ducklings, each one makes
-her hops a little slower, and a delivery pays the *square* of the family size —
-one, four or nine times. SPACE flaps two squares over whatever is in between, on
-a short recharge.
+The gamble is the length of the line. A family that makes it home together pays
+the *square* of its size — one, four, nine, sixteen or twenty-five times — but
+the family waddles at the pace of its littlest member (every duckling slows each
+hop), and every duckling is one more square of line still standing in the road or
+riding the river behind Mama, with nowhere safe to wait. A caught duckling runs
+back to its nest and everyone behind it panics and follows, so a hit near the
+front can cost most of the family — but never one of Mama's lives. A bump on Mama
+sends the whole line back. SPACE flaps two squares over whatever is in between — a
+dashed ring shows where — and the line follows her footprints, so it skips that
+square too.
 
-Every hazard has a face: cars with headlight eyes and grins, grumpy trucks,
-sleepy turtles that puff up and panic before they dive, and ducklings that wave
-and bounce when Mama comes close.
+The board is portrait and built for a phone: swipe anywhere to hop (keep
+dragging to keep hopping), tap to hop the way Mama faces, FLAP under the right
+thumb. The art is a sunny storybook park with ink outlines — cars with headlight
+eyes and grins, grumpy trucks, sleepy turtles that turn orange and sweat before
+they dive, and ducklings that wave when Mama comes close.
 
 Modes: **ARCADE**, and **DAILY** (everyone gets the same traffic).
 
@@ -191,8 +200,12 @@ would not show up while playing the game the way it was meant to be played:
   is not doing its job.
 - **DESCENT** — a PD autopilot must land on at least 9 of 12 seeds, which is what
   proves the flight model is actually flyable rather than merely coherent.
-- **WADDLE** — a lookahead bot must get all six ducklings home on level 1 on at
-  least 14 of 20 seeds, and every generated lane must leave a crossable gap.
+- **WADDLE** — a lookahead bot must get all five ducklings home on level 1 on at
+  least 14 of 20 seeds; every generated lane gap, including the one across the
+  wrap, must stay inside its bounds; and headless runs assert that **no family
+  size dominates** — single file is safe but scores least, the full line of five
+  loses far more ducklings and is not the quickest even in calm traffic, and in
+  busy traffic a line of two outscores it.
 - **BALLAST** — headless policy runs assert that **no strategy dominates**: sitting
   in the safe centre scores almost nothing, micro-flipping loses to a committed
   line, spamming the double-flip loses to using it sparingly, and both the

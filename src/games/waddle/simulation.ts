@@ -2,29 +2,35 @@
  * WADDLE — Frogger, with a family.
  *
  * Mama Duck lives in the pond at the bottom. Her ducklings are stuck in nests
- * on the far bank, across a busy road and a river of rapids. Fetch them and
+ * on the far bank, across a river of rapids and a busy road. Fetch them and
  * bring them home.
  *
  * The whole game is five rules:
  *   1. Arrows hop one square. Hold to keep hopping.
- *   2. A car or truck bumps you, and the rapids sweep you away: lose a life.
+ *   2. A car or truck bumps Mama, and the rapids sweep her away: lose a life.
  *      In the river, ride the logs and turtles — the water itself is too fast.
- *   3. Hop onto a nest to pick up its duckling. Carry up to three, on your back.
- *      Each one makes your hops a little slower.
- *   4. Hop into the pond to deliver. A bigger family pays far more: 1, 4 or 9×.
+ *   3. Hop onto a nest and its duckling joins the line behind you. Ducklings
+ *      follow in your exact footsteps, one square behind each other. A car or
+ *      the rapids that catch a duckling send it running back to its nest — and
+ *      every duckling behind it panics and runs home too.
+ *   4. Get to the pond and the line waddles in after you. A bigger family pays
+ *      far more: 1, 4, 9, 16 or 25×. The longer the line, the longer it sits in
+ *      the traffic — and it has nowhere safe to wait.
  *   5. SPACE flaps: a two-square hop over whatever is in between. It recharges.
+ *      The line follows your footprints, so it skips that square too.
  *
  * Pure: no DOM, no canvas. `step()` mutates state and returns events.
  */
 import type { Rng } from '../../lib/prng.ts'
 
-export const COLS = 13
-export const ROWS = 11
+export const COLS = 9
+export const ROWS = 13
 export const NEST_ROW = 0
-export const MEDIAN_ROW = 5
+export const MEDIAN_ROW = 6
 export const POND_ROW = ROWS - 1
-export const NEST_COLS = [1, 3, 5, 7, 9, 11] as const
-export const MAX_CARRY = 3
+export const NEST_COLS = [0, 2, 4, 6, 8] as const
+/** Every duckling can join one line; the line's length is the gamble. */
+export const MAX_FAMILY = NEST_COLS.length
 
 /** Lanes wrap around a ring a little wider than the screen. */
 export const RING = COLS + 7
@@ -35,17 +41,23 @@ export const FIRST_EXTRA_LIFE = 20_000
 export const EXTRA_LIFE_EVERY = 40_000
 
 export const HOP_TIME = 0.13
-export const HOP_PER_DUCKLING = 0.035
+/** A family waddles at the pace of its littlest member: each duckling in the line slows every hop. */
+export const HOP_PER_DUCKLING = 0.03
+/** How quickly the line waddles into the pond once Mama is there. */
+export const POND_STEP_TIME = 0.15
 export const FLAP_TIME = 0.3
 export const FLAP_RECHARGE = 1.6
 
-/** Half-width of Mama's body for collisions, in squares. */
+/** Half-widths for collisions, in squares. Ducklings are smaller targets. */
 export const DUCK_HALF = 0.32
-/** How far past a log's end Mama can stand and still be on it. */
+export const DUCKLING_HALF = 0.24
+/** How far past a log's end a bird can stand and still be on it. */
 export const SUPPORT_SLACK = 0.18
 
-export const READY_TIME = 1.5
-export const BUMP_TIME = 1.3
+export const READY_TIME = 1.2
+export const BUMP_TIME = 0.9
+/** The last bump lingers a little so the moment lands before the results. */
+export const FINAL_BUMP_TIME = 1.2
 export const CLEAR_TIME = 2.4
 
 /** Turtles that dive: surfaced, then a warning, then under. Seconds. */
@@ -64,7 +76,7 @@ export const POINTS = {
 export type LaneKind = 'car' | 'truck' | 'log' | 'turtle'
 export type Phase = 'ready' | 'play' | 'bumped' | 'clear' | 'over'
 export type BumpCause = 'car' | 'rapids'
-export type NestState = 'waiting' | 'carried' | 'home'
+export type NestState = 'waiting' | 'following' | 'home'
 
 export interface Dir { x: number; y: number }
 
@@ -87,7 +99,8 @@ export interface Lane {
   things: Thing[]
 }
 
-export interface Duck {
+/** Anything that hops square to square: Mama and every duckling. */
+export interface Hopper {
   /** Where the current hop ends. Float on the river, whole squares on land. */
   x: number
   y: number
@@ -96,16 +109,31 @@ export interface Duck {
   /** 0..1 through the current hop; 1 means standing still. */
   hop: number
   hopTime: number
+  /** Airborne for the whole hop: nothing on the ground can touch it. */
   flying: boolean
+}
+
+export interface Duck extends Hopper {
   facing: Dir
+}
+
+export interface Duckling extends Hopper {
+  nest: number
+  /**
+   * Just picked up and still sitting in its nest under Mama. On her next move
+   * it is already exactly one step behind her, so the line holds still once.
+   */
+  fresh: boolean
 }
 
 export interface WaddleState {
   lanes: Lane[]
   duck: Duck
   nests: NestState[]
-  /** Nest indices of the ducklings on Mama's back, bottom first. */
-  carried: number[]
+  /** The family following Mama, nearest first. */
+  line: Duckling[]
+  /** Ducklings that reached the pond on this trip; paid out when the line is in. */
+  trip: number
   queued: Dir | null
   queuedFlap: boolean
   /** 0..1. Full means a flap is ready. */
@@ -125,6 +153,7 @@ export interface WaddleState {
     delivered: number
     biggestFamily: number
     bumps: number
+    lost: number
     levelsCleared: number
     flaps: number
   }
@@ -140,12 +169,23 @@ export interface WaddleInput {
   flap?: boolean
 }
 
+export interface Spot { nest: number; x: number; y: number }
+
 export interface WaddleEvents {
   hopped?: boolean
   flapped?: boolean
-  pickedUp?: { nest: number; x: number; y: number; carrying: number }
+  /** A fresh press ran into the edge of the board. */
+  bonked?: boolean
+  pickedUp?: { nest: number; x: number; y: number; family: number }
+  /** Ducklings that reached the pond this step; `count` is the trip so far. */
+  arrived?: { nest: number; x: number; y: number; count: number }[]
+  /**
+   * Ducklings running back to their nests. `hit` marks the one that was
+   * caught; the rest were behind it in the line and panicked.
+   */
+  lost?: (Spot & { cause: BumpCause; hit: boolean })[]
   delivered?: { count: number; points: number; x: number; y: number }
-  bumped?: { cause: BumpCause; x: number; y: number; lost: number }
+  bumped?: { cause: BumpCause; x: number; y: number; scattered: Spot[]; final: boolean }
   levelClear?: { level: number; bonus: number }
   levelStart?: number
   extraLife?: boolean
@@ -163,49 +203,86 @@ export function isRoad(row: number): boolean {
 /** Difficulty for a level, in one place so the briefing can quote it. */
 export function levelParams(level: number) {
   return {
-    speed: Math.min(2.2, 1 + 0.13 * (level - 1)),
+    speed: Math.min(2.2, 1 + 0.12 * (level - 1)),
     divers: level >= 2,
     shortLogs: level >= 4,
     roadGap: Math.max(2.0, 2.6 - 0.08 * (level - 1)),
+    riverGapMax: Math.min(3.4, 2.6 + 0.1 * (level - 1)),
   }
+}
+
+/** Gaps between things in a lane, in squares, measured all the way round the ring. */
+export function gapBounds(kind: LaneKind, level: number): { min: number; max: number } {
+  const p = levelParams(level)
+  return kind === 'log' || kind === 'turtle'
+    ? { min: 1.2, max: p.riverGapMax }
+    : { min: p.roadGap, max: p.roadGap + 2.2 }
 }
 
 interface LaneSpec { row: number; kind: LaneKind; dir: 1 | -1; speed: number }
 
+/** Top to bottom. Directions alternate so every lane reads at a glance. */
 const LANE_SPECS: LaneSpec[] = [
   { row: 1, kind: 'log', dir: 1, speed: 1.1 },
-  { row: 2, kind: 'turtle', dir: -1, speed: 1.4 },
+  { row: 2, kind: 'turtle', dir: -1, speed: 1.3 },
   { row: 3, kind: 'log', dir: 1, speed: 0.8 },
-  { row: 4, kind: 'turtle', dir: -1, speed: 1.2 },
-  { row: 6, kind: 'car', dir: -1, speed: 1.5 },
-  { row: 7, kind: 'truck', dir: 1, speed: 1.0 },
-  { row: 8, kind: 'car', dir: -1, speed: 2.1 },
-  { row: 9, kind: 'car', dir: 1, speed: 1.3 },
+  { row: 4, kind: 'turtle', dir: -1, speed: 1.1 },
+  { row: 5, kind: 'log', dir: 1, speed: 0.95 },
+  { row: 7, kind: 'car', dir: -1, speed: 1.5 },
+  { row: 8, kind: 'car', dir: 1, speed: 2.0 },
+  { row: 9, kind: 'truck', dir: -1, speed: 0.9 },
+  { row: 10, kind: 'car', dir: 1, speed: 1.35 },
+  { row: 11, kind: 'car', dir: -1, speed: 1.0 },
 ]
 
+/**
+ * Lay a lane's things out round the ring so that every gap — including the one
+ * across the wrap — lands inside the lane's bounds.
+ */
 function makeLane(spec: LaneSpec, level: number, rng: Rng): Lane {
   const params = levelParams(level)
-  const things: Thing[] = []
-  const river = spec.kind === 'log' || spec.kind === 'turtle'
-  const gapMin = river ? 1.4 : params.roadGap
-  const gapMax = river ? Math.min(3.4, 2.4 + 0.1 * (level - 1)) : params.roadGap + 2.2
-  const length = (): number => {
+  const { min, max } = gapBounds(spec.kind, level)
+  const sizes = (): [number, number] => {
     switch (spec.kind) {
-      case 'car': return 1
-      case 'truck': return 2
-      case 'log': return params.shortLogs ? rng.int(2, 3) : rng.int(3, 4)
-      case 'turtle': return rng.int(2, 3)
+      case 'car': return [1, 1]
+      case 'truck': return [2, 2]
+      case 'log': return params.shortLogs ? [2, 3] : [3, 4]
+      case 'turtle': return [2, 3]
     }
   }
+  const [shortest, longest] = sizes()
 
-  let x = rng.range(0, 1.5)
-  let len = length()
-  while (x + len + gapMin <= RING) {
-    const dives = spec.kind === 'turtle' && params.divers && rng.chance(0.4)
-    things.push({ x, len, dives, phase: rng.range(0, DIVE_CYCLE), look: rng.int(0, 5) })
-    x += len + rng.range(gapMin, gapMax)
-    len = length()
+  const lens: number[] = []
+  let total = 0
+  const target = (min + max) / 2
+  for (;;) {
+    const len = rng.int(shortest, longest)
+    if (lens.length > 0 && total + len + (lens.length + 1) * target > RING) break
+    lens.push(len)
+    total += len
   }
+  while (lens.length > 1 && (RING - total) / lens.length < min) total -= lens.pop() ?? 0
+  while ((RING - total) / lens.length > max && (RING - total - shortest) / (lens.length + 1) >= min) {
+    lens.push(shortest)
+    total += shortest
+  }
+
+  const average = (RING - total) / lens.length
+  const gaps = lens.map(() => average)
+  const wiggle = Math.max(0, Math.min(average - min, max - average, 0.8))
+  for (let i = 0; i + 1 < gaps.length; i += 2) {
+    const j = rng.range(-wiggle, wiggle)
+    gaps[i] = average + j
+    gaps[i + 1] = average - j
+  }
+
+  const things: Thing[] = []
+  let x = rng.range(0, RING)
+  lens.forEach((len, i) => {
+    const dives = spec.kind === 'turtle' && params.divers && rng.chance(0.4)
+    things.push({ x: x % RING, len, dives, phase: rng.range(0, DIVE_CYCLE), look: rng.int(0, 5) })
+    x += len + (gaps[i] ?? average)
+  })
   return { row: spec.row, kind: spec.kind, dir: spec.dir, speed: spec.speed * params.speed, things }
 }
 
@@ -216,7 +293,8 @@ export function createState(rng: Rng): WaddleState {
       x: 0, y: 0, fromX: 0, fromY: 0, hop: 1, hopTime: HOP_TIME, flying: false, facing: { x: 0, y: -1 },
     },
     nests: [],
-    carried: [],
+    line: [],
+    trip: 0,
     queued: null,
     queuedFlap: false,
     flap: 1,
@@ -229,7 +307,7 @@ export function createState(rng: Rng): WaddleState {
     levelTime: 0,
     clock: 0,
     elapsed: 0,
-    stats: { delivered: 0, biggestFamily: 0, bumps: 0, levelsCleared: 0, flaps: 0 },
+    stats: { delivered: 0, biggestFamily: 0, bumps: 0, lost: 0, levelsCleared: 0, flaps: 0 },
   }
   setupLevel(state, rng)
   return state
@@ -238,7 +316,8 @@ export function createState(rng: Rng): WaddleState {
 export function setupLevel(state: WaddleState, rng: Rng): void {
   state.lanes = LANE_SPECS.map((spec) => makeLane(spec, state.level, rng))
   state.nests = NEST_COLS.map(() => 'waiting')
-  state.carried = []
+  state.line = []
+  state.trip = 0
   state.levelTime = 0
   state.clock = 0
   state.flap = 1
@@ -269,17 +348,19 @@ export function diveStage(state: WaddleState, thing: Thing): 0 | 1 | 2 {
   return t >= DIVE_UNDER_AT ? 2 : t >= DIVE_WARN_AT ? 1 : 0
 }
 
-/** Mama's drawn position: part-way through her hop. */
-export function duckPosition(state: WaddleState): { x: number; y: number } {
-  const d = state.duck
-  const t = d.hop >= 1 ? 1 : d.hop
-  return { x: d.fromX + (d.x - d.fromX) * t, y: d.fromY + (d.y - d.fromY) * t }
+/** A hopper's drawn position: part-way through its hop. */
+export function hopperPosition(h: Hopper): { x: number; y: number } {
+  const t = h.hop >= 1 ? 1 : h.hop
+  return { x: h.fromX + (h.x - h.fromX) * t, y: h.fromY + (h.y - h.fromY) * t }
 }
 
-/** The row Mama counts as being on: the one she left until halfway, then the one she is landing on. */
-function rowNow(state: WaddleState): number {
-  const d = state.duck
-  return d.hop < 0.5 ? d.fromY : d.y
+export function duckPosition(state: WaddleState): { x: number; y: number } {
+  return hopperPosition(state.duck)
+}
+
+/** The row a hopper counts as being on: the one it left until halfway, then the one it lands on. */
+function rowNow(h: Hopper): number {
+  return h.hop < 0.5 ? h.fromY : h.y
 }
 
 /** Visit every on-screen copy of a thing's span: the ring wraps around the screen. */
@@ -300,6 +381,8 @@ export function step(state: WaddleState, input: WaddleInput, dt: number, rng: Rn
       return events
     case 'ready':
       moveLanes(state, dt)
+      // Keep an eager first press rather than swallowing it.
+      if (input.turn) state.queued = input.turn
       state.phaseTimer -= dt
       if (state.phaseTimer <= 0) state.phase = 'play'
       return events
@@ -313,6 +396,8 @@ export function step(state: WaddleState, input: WaddleInput, dt: number, rng: Rn
         } else {
           respawn(state)
           state.phase = 'play'
+          // Belt and braces: a level whose family is all home must never resume.
+          clearIfAllHome(state, events)
         }
       }
       return events
@@ -332,18 +417,35 @@ export function step(state: WaddleState, input: WaddleInput, dt: number, rng: Rn
   state.levelTime += dt
   state.flap = Math.min(1, state.flap + dt / FLAP_RECHARGE)
   moveLanes(state, dt)
-  rideRiver(state, dt)
+  ride(state, state.duck, dt)
+  for (const dl of state.line) ride(state, dl, dt)
+
+  // Ducklings already mid-hop move first, so any hop the line starts below
+  // begins this step at zero, in lockstep with Mama's.
+  for (const dl of [...state.line]) {
+    if (dl.hop >= 1) continue
+    dl.hop = Math.min(1, dl.hop + dt / dl.hopTime)
+    if (dl.hop >= 1) landDuckling(state, dl, events)
+  }
 
   const d = state.duck
+  let moved = false
   if (d.hop < 1) {
     if (input.turn) state.queued = input.turn
     if (input.flap) state.queuedFlap = true
     d.hop = Math.min(1, d.hop + dt / d.hopTime)
     if (d.hop >= 1) land(state, events)
   } else {
-    startMove(state, input, events)
+    moved = startMove(state, input, events)
   }
 
+  // Standing in the pond, Mama calls the line in one waddle at a time.
+  const front = state.line[0]
+  if (!moved && state.phase === 'play' && d.hop >= 1 && d.y === POND_ROW && front && front.hop >= 1) {
+    advanceLine(state, POND_STEP_TIME)
+  }
+
+  if (state.phase === 'play') settleTrip(state, events)
   if (state.phase === 'play') checkDanger(state, events)
   return events
 }
@@ -357,24 +459,45 @@ function moveLanes(state: WaddleState, dt: number): void {
   }
 }
 
-/** Standing on a log or a turtle carries Mama with it. */
-function rideRiver(state: WaddleState, dt: number): void {
-  const d = state.duck
-  if (d.flying) return
-  const row = rowNow(state)
-  if (!isRiver(row)) return
+function drift(state: WaddleState, row: number, dt: number): number {
+  if (!isRiver(row)) return 0
   const lane = laneAt(state, row)
-  if (!lane) return
-  const drift = lane.dir * lane.speed * dt
-  d.x += drift
-  d.fromX += drift
+  return lane ? lane.dir * lane.speed * dt : 0
 }
 
-function hopTime(state: WaddleState): number {
-  return HOP_TIME + HOP_PER_DUCKLING * state.carried.length
+/**
+ * Logs and turtles carry whatever stands on them. Mid-hop, the take-off point
+ * rides the row being left and the landing point rides the row being reached,
+ * so a hop from a log onto the bank lands on a whole square.
+ */
+function ride(state: WaddleState, h: Hopper, dt: number): void {
+  h.x += drift(state, h.y, dt)
+  if (h.hop < 1) h.fromX += drift(state, h.fromY, dt)
+  else h.fromX = h.x
 }
 
-function startMove(state: WaddleState, input: WaddleInput, events: WaddleEvents): void {
+/** Where a hop of up to `distance` squares would land, shortened to stay on the board. */
+function planHop(h: Hopper, dir: Dir, distance: number): { x: number; y: number } | null {
+  for (let dist = distance; dist >= 1; dist--) {
+    const ty = h.y + dir.y * dist
+    if (ty < 0 || ty >= ROWS) continue
+    let tx = h.x + dir.x * dist
+    // On land everything stands on whole squares; on the river, wherever the log took it.
+    if (!isRiver(ty)) tx = Math.round(tx)
+    if (dir.x === 0) tx = Math.max(isRiver(ty) ? -0.4 : 0, Math.min(isRiver(ty) ? COLS - 0.6 : COLS - 1, tx))
+    else if (tx < -0.4 || tx > COLS - 0.6) continue
+    return { x: tx, y: ty }
+  }
+  return null
+}
+
+/** Where a flap would land right now, or null if it is not charged or has nowhere to go. */
+export function flapTarget(state: WaddleState): { x: number; y: number } | null {
+  if (state.phase !== 'play' || state.flap < 1) return null
+  return planHop(state.duck, state.duck.facing, 2)
+}
+
+function startMove(state: WaddleState, input: WaddleInput, events: WaddleEvents): boolean {
   const d = state.duck
   const wantFlap = input.flap === true || state.queuedFlap
   state.queuedFlap = false
@@ -382,47 +505,80 @@ function startMove(state: WaddleState, input: WaddleInput, events: WaddleEvents)
   if (wantFlap && state.flap >= 1) {
     const dir = input.turn ?? state.queued ?? d.facing
     state.queued = null
-    if (beginHop(state, dir, 2, true)) {
+    if (moveDuck(state, dir, 2, true)) {
       state.flap = 0
       state.stats.flaps += 1
       events.flapped = true
-      return
+      return true
     }
+    events.bonked = true
+    return false
   }
 
+  const fresh = input.turn ?? state.queued
   const held: Dir | null = input.dx !== 0 ? { x: Math.sign(input.dx), y: 0 }
     : input.dy !== 0 ? { x: 0, y: Math.sign(input.dy) } : null
-  const dir = input.turn ?? state.queued ?? held
+  const dir = fresh ?? held
   state.queued = null
-  if (dir && beginHop(state, dir, 1, false)) events.hopped = true
+  if (!dir) return false
+  if (moveDuck(state, dir, 1, false)) {
+    events.hopped = true
+    return true
+  }
+  d.facing = dir
+  if (fresh) events.bonked = true
+  return false
 }
 
-/** Start a hop of `distance` squares. Returns false if it would leave the board. */
-function beginHop(state: WaddleState, dir: Dir, distance: number, flying: boolean): boolean {
+/** How long a hop takes with the current line in tow. */
+export function hopTime(state: WaddleState): number {
+  return HOP_TIME + HOP_PER_DUCKLING * state.line.length
+}
+
+function moveDuck(state: WaddleState, dir: Dir, distance: number, flying: boolean): boolean {
   const d = state.duck
-  let dist = distance
-  let ty = d.y + dir.y * dist
-  if (ty < 0 || ty >= ROWS) {
-    dist = 1
-    ty = d.y + dir.y
-    if (ty < 0 || ty >= ROWS) return false
-  }
-  let tx = d.x + dir.x * dist
-  // On land Mama stands on whole squares; on the river she is wherever the log took her.
-  if (!isRiver(ty)) tx = Math.round(tx)
-  if (tx < 0 || tx > COLS - 1) {
-    if (dir.x !== 0) return false
-    tx = Math.max(0, Math.min(COLS - 1, tx))
-  }
+  const to = planHop(d, dir, distance)
+  if (!to) return false
+  const time = flying ? FLAP_TIME : hopTime(state)
   d.fromX = d.x
   d.fromY = d.y
-  d.x = tx
-  d.y = ty
+  d.x = to.x
+  d.y = to.y
   d.hop = 0
-  d.hopTime = (flying ? FLAP_TIME : hopTime(state))
+  d.hopTime = time
   d.flying = flying
   d.facing = dir
+  advanceLine(state, time)
   return true
+}
+
+/** Each duckling hops to where the one ahead of it is standing; the first to where Mama was. */
+function advanceLine(state: WaddleState, time: number): void {
+  const line = state.line
+  const first = line[0]
+  if (!first) return
+  if (first.fresh) {
+    first.fresh = false
+    return
+  }
+  let leadX = state.duck.fromX
+  let leadY = state.duck.fromY
+  // Already stepping into the square Mama is leaving (she called them into the pond): don't step twice.
+  if (first.hop < 1 && first.y === leadY && Math.abs(first.x - leadX) < 1e-6) return
+  for (const dl of line) {
+    const nextX = dl.x
+    const nextY = dl.y
+    const pos = hopperPosition(dl)
+    dl.fromX = pos.x
+    dl.fromY = dl.hop < 0.5 ? dl.fromY : dl.y
+    dl.x = leadX
+    dl.y = leadY
+    dl.hop = 0
+    dl.hopTime = time
+    dl.flying = false
+    leadX = nextX
+    leadY = nextY
+  }
 }
 
 function land(state: WaddleState, events: WaddleEvents): void {
@@ -433,35 +589,56 @@ function land(state: WaddleState, events: WaddleEvents): void {
 
   if (d.y === NEST_ROW) {
     const nest = NEST_COLS.findIndex((c) => Math.abs(c - d.x) < 0.5)
-    if (nest >= 0 && state.nests[nest] === 'waiting' && state.carried.length < MAX_CARRY) {
-      state.nests[nest] = 'carried'
-      state.carried.push(nest)
+    const col = NEST_COLS[nest]
+    if (col !== undefined && state.nests[nest] === 'waiting' && state.line.length < MAX_FAMILY) {
+      state.nests[nest] = 'following'
+      state.line.unshift({
+        x: col, y: NEST_ROW, fromX: col, fromY: NEST_ROW, hop: 1, hopTime: HOP_TIME, flying: false, nest, fresh: true,
+      })
       addScore(state, POINTS.pickup * state.level, events)
-      events.pickedUp = { nest, x: d.x, y: d.y, carrying: state.carried.length }
+      events.pickedUp = { nest, x: d.x, y: d.y, family: state.line.length }
     }
   }
-
-  if (d.y === POND_ROW && state.carried.length > 0) deliver(state, events)
 }
 
-function deliver(state: WaddleState, events: WaddleEvents): void {
-  const n = state.carried.length
+function landDuckling(state: WaddleState, dl: Duckling, events: WaddleEvents): void {
+  dl.fromX = dl.x
+  dl.fromY = dl.y
+  if (dl.y !== POND_ROW) return
+  state.line.splice(state.line.indexOf(dl), 1)
+  state.nests[dl.nest] = 'home'
+  state.trip += 1
+  events.arrived ??= []
+  events.arrived.push({ nest: dl.nest, x: dl.x, y: dl.y, count: state.trip })
+}
+
+/**
+ * A trip pays for the family that made it into the pond together, once the
+ * rest of the line is in or lost — or once Mama walks back out of the pond,
+ * so stragglers can't be banked into a later trip.
+ */
+function settleTrip(state: WaddleState, events: WaddleEvents, allowClear = true): void {
+  if (state.trip === 0) return
+  const walkedOff = state.duck.y !== POND_ROW && !state.line.some((dl) => dl.y === POND_ROW)
+  if (state.line.length > 0 && !walkedOff) return
+  const n = state.trip
+  state.trip = 0
   const points = POINTS.delivery * n * n * state.level
-  for (const nest of state.carried) state.nests[nest] = 'home'
-  state.carried = []
   state.stats.delivered += n
   state.stats.biggestFamily = Math.max(state.stats.biggestFamily, n)
   addScore(state, points, events)
   events.delivered = { count: n, points, x: state.duck.x, y: state.duck.y }
+  if (allowClear) clearIfAllHome(state, events)
+}
 
-  if (state.nests.every((s) => s === 'home')) {
-    const bonus = clearBonus(state)
-    addScore(state, bonus, events)
-    state.stats.levelsCleared += 1
-    state.phase = 'clear'
-    state.phaseTimer = CLEAR_TIME
-    events.levelClear = { level: state.level, bonus }
-  }
+function clearIfAllHome(state: WaddleState, events: WaddleEvents): void {
+  if (!state.nests.every((s) => s === 'home')) return
+  const bonus = clearBonus(state)
+  addScore(state, bonus, events)
+  state.stats.levelsCleared += 1
+  state.phase = 'clear'
+  state.phaseTimer = CLEAR_TIME
+  events.levelClear = { level: state.level, bonus }
 }
 
 /** What clearing the level right now would pay. */
@@ -490,42 +667,63 @@ export function supportAt(state: WaddleState, row: number, x: number): boolean {
     diveStage(state, t) < 2 && overlaps(t, centre - SUPPORT_SLACK, centre + SUPPORT_SLACK))
 }
 
-/** Is a car or truck touching Mama on this road row? */
-export function trafficAt(state: WaddleState, row: number, x: number): boolean {
+/** Is a car or truck touching something this wide on this road row? */
+export function trafficAt(state: WaddleState, row: number, x: number, half = DUCK_HALF): boolean {
   const lane = laneAt(state, row)
   if (!lane) return false
   const centre = x + 0.5
-  return lane.things.some((t) => overlaps(t, centre - DUCK_HALF, centre + DUCK_HALF))
+  return lane.things.some((t) => overlaps(t, centre - half, centre + half))
+}
+
+/** What would catch this hopper right now, if anything. */
+function hazard(state: WaddleState, h: Hopper, half: number): BumpCause | null {
+  if (h.flying) return null
+  const pos = hopperPosition(h)
+  const row = rowNow(h)
+  if (isRoad(row) && trafficAt(state, row, pos.x, half)) return 'car'
+  // In the river only a landed hopper is judged; mid-hop it is in the air.
+  if (h.hop >= 1 && isRiver(h.y)) {
+    const offEdge = h.x < -0.45 || h.x > COLS - 0.55
+    if (offEdge || !supportAt(state, h.y, h.x)) return 'rapids'
+  }
+  return null
 }
 
 function checkDanger(state: WaddleState, events: WaddleEvents): void {
-  const d = state.duck
-  if (d.flying) return
-  const pos = duckPosition(state)
-  const row = rowNow(state)
-
-  if (isRoad(row) && trafficAt(state, row, pos.x)) {
-    bump(state, 'car', events)
+  const cause = hazard(state, state.duck, DUCK_HALF)
+  if (cause) {
+    bump(state, cause, events)
     return
   }
-
-  // In the river only a landed duck is judged; mid-hop she is in the air.
-  if (d.hop >= 1 && isRiver(d.y)) {
-    const offEdge = d.x < -0.45 || d.x > COLS - 0.55
-    if (offEdge || !supportAt(state, d.y, d.x)) bump(state, 'rapids', events)
+  for (let i = 0; i < state.line.length; i++) {
+    const dl = state.line[i]
+    if (!dl) continue
+    const caught = hazard(state, dl, DUCKLING_HALF)
+    if (!caught) continue
+    // The ones behind it panic and run home too: the line breaks where it was hit.
+    const fled = state.line.splice(i)
+    events.lost ??= []
+    for (const f of fled) {
+      state.nests[f.nest] = 'waiting'
+      state.stats.lost += 1
+      events.lost.push({ nest: f.nest, ...hopperPosition(f), cause: caught, hit: f === dl })
+    }
+    return
   }
 }
 
 function bump(state: WaddleState, cause: BumpCause, events: WaddleEvents): void {
   const pos = duckPosition(state)
-  const lost = state.carried.length
-  for (const nest of state.carried) state.nests[nest] = 'waiting'
-  state.carried = []
+  const scattered: Spot[] = state.line.map((dl) => ({ nest: dl.nest, ...hopperPosition(dl) }))
+  for (const dl of state.line) state.nests[dl.nest] = 'waiting'
+  state.line = []
+  // Anyone who already made it to the pond this trip still counts.
+  settleTrip(state, events, false)
   state.lives -= 1
   state.stats.bumps += 1
   state.phase = 'bumped'
-  state.phaseTimer = BUMP_TIME
+  state.phaseTimer = state.lives <= 0 ? FINAL_BUMP_TIME : BUMP_TIME
   state.duck.hop = 1
   state.duck.flying = false
-  events.bumped = { cause, x: pos.x, y: pos.y, lost }
+  events.bumped = { cause, x: pos.x, y: pos.y, scattered, final: state.lives <= 0 }
 }
