@@ -927,7 +927,19 @@ body,
 .briefing-actions {
   display: flex;
   gap: 10px;
-  padding-top: 4px;
+  /* Pinned to the bottom so START is always under a thumb, however long the
+     rules run on a short phone screen. */
+  position: sticky;
+  /* Reaches through the scroller's bottom padding so no text peeks out
+     underneath the pinned bar. */
+  bottom: calc(-1 * (env(safe-area-inset-bottom, 0px) + 24px));
+  padding: 20px 0 calc(env(safe-area-inset-bottom, 0px) + 24px);
+  margin-bottom: calc(-1 * (env(safe-area-inset-bottom, 0px) + 24px));
+  background: linear-gradient(to bottom, rgba(3, 4, 10, 0), rgb(3, 4, 10) 20px);
+}
+
+.briefing-actions .overlay-button:not(.is-primary) {
+  background-color: rgb(3, 4, 10);
 }
 
 .briefing-actions .overlay-button {
