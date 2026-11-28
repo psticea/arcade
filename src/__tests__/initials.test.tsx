@@ -14,6 +14,18 @@ describe('initials entry', () => {
     expect(submitted).toBe('AB')
   })
 
+  it('ignores presses until armed, so taps at the moment of death cannot confirm', () => {
+    let submitted = ''
+    const onSubmit = (value: string) => { submitted = value }
+    const { rerender } = render(<InitialsEntry score={100} initial="AB" armed={false} onSubmit={onSubmit} />)
+    for (let i = 0; i < 4; i++) fireEvent.keyDown(window, { code: 'Space' })
+    expect(submitted).toBe('')
+
+    rerender(<InitialsEntry score={100} initial="AB" armed onSubmit={onSubmit} />)
+    for (let i = 0; i < 3; i++) fireEvent.keyDown(window, { code: 'Space' })
+    expect(submitted).toBe('AB')
+  })
+
   it('remembers only well-formed initials', () => {
     const data = new Map<string, string>()
     const storage = {

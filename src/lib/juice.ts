@@ -56,7 +56,17 @@ export interface Juice {
   reset(): void
 }
 
+/**
+ * Players who ask their system for reduced motion get no screen shake. Freeze
+ * frames and particles stay: they carry information, not motion sickness.
+ */
+function prefersReducedMotion(): boolean {
+  return typeof window !== 'undefined'
+    && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
+}
+
 export function createJuice(poolSize = 512): Juice {
+  const calm = prefersReducedMotion()
   const particles: Particle[] = Array.from({ length: poolSize }, () => ({
     x: 0, y: 0, vx: 0, vy: 0, life: 0, maxLife: 1, size: 2, hue: 0, active: false,
   }))
@@ -73,6 +83,7 @@ export function createJuice(poolSize = 512): Juice {
     particles,
 
     addTrauma(amount) {
+      if (calm) return
       trauma = Math.min(1, trauma + amount)
     },
 

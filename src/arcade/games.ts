@@ -15,39 +15,6 @@ import type { GameDefinition } from '../lib/types.ts'
  */
 export const GAMES: GameDefinition[] = [
   {
-    id: 'coil',
-    name: 'COIL',
-    tagline: 'One more ember, or bank it?',
-    arrows: 'Steer the snake',
-    space: 'PHASE through your tail',
-    accent: '#f3d27a',
-    modes: [
-      { id: 'endless', name: 'ENDLESS', description: 'Bank as much as you can before you bite.' },
-      { id: 'sprint', name: 'SPRINT 60', description: 'Sixty seconds. Anything unbanked at the whistle is lost.' },
-    ],
-    touchKeys: ['left', 'right', 'up', 'down', 'space'],
-    actionLabel: 'PHASE',
-    touchLayout: 'swipe',
-    briefing: {
-      story: 'A jade snake on a lacquered board, hungry for embers. Embers make it hot, fast and rich — until it is not.',
-      goal: 'Eat embers to build a pot, then eat a pearl to bank it before the fuse burns out or you crash.',
-      ends: 'You hit the wall or bite your own body (unless phasing). In SPRINT 60 the run also ends when the clock does.',
-      scoring: [
-        'Each ember in a row adds more to the pot: 50, 100, 150… up to 300 each from the sixth on.',
-        'A pearl banks the whole pot into your score, plus 10, and resets the chain.',
-        'While a pot rides, a fuse burns along the top of the board. Each ember relights it with just enough time to reach the next pickup, plus a margin that shrinks the longer the chain. If it burns out, the pot fizzles.',
-        'Crash, or let the clock run out in SPRINT 60, and the pot is lost. Only banked points count.',
-        'Each ember also makes you faster (up to double speed) and grows you by 2. A pearl grows you by 1 and slows you back down.',
-      ],
-      controls: [
-        { keys: '← → ↑ ↓', touchKeys: 'SWIPE', action: 'Turn. The snake waits for your first move. Turns queue up, so a quick double-turn always lands.' },
-        { keys: 'SPACE', touchKeys: 'PHASE', action: 'Pass through your own body for 0.5s. Two charges at most; every ember refunds one.' },
-      ],
-      tip: 'Deep in a chain the fuse only allows a clean line. If your own coils are between you and the ember, take the pearl.',
-    },
-    load: () => import('../games/coil/index.ts'),
-  },
-  {
     id: 'descent',
     name: 'DESCENT',
     tagline: 'No instruments. One lamp, one tank, a long way down.',

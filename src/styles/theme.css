@@ -550,6 +550,9 @@ body,
 
 .touch-pause {
   position: absolute;
+  /* Above the full-screen tap surface, which is later in the DOM and would
+     otherwise swallow the pause tap as a game input. */
+  z-index: 1;
   top: calc(env(safe-area-inset-top, 0px) + 12px);
   right: 16px;
   width: 44px;
@@ -1062,4 +1065,9 @@ body,
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+/* End screens ignore taps for a moment after they appear (see GameHost). */
+.overlay[data-settling] button {
+  pointer-events: none;
 }

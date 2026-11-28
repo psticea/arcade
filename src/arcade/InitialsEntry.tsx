@@ -11,6 +11,8 @@ interface Props {
   touch?: boolean
   /** Letters to start from — the last initials used — so confirming is one tap. */
   initial?: string
+  /** False for a moment after the screen appears, so death-moment taps are ignored. */
+  armed?: boolean
 }
 
 function toIndices(initials: string | undefined): number[] {
@@ -26,7 +28,9 @@ function toIndices(initials: string | undefined): number[] {
  * faster than React re-renders, and reading them from a stale closure meant a
  * quick triple-tap of SPACE never reached the commit.
  */
-export function InitialsEntry({ score, onSubmit, touch, initial }: Props) {
+export function InitialsEntry({ score, onSubmit, touch, initial, armed = true }: Props) {
+  const armedRef = useRef(armed)
+  armedRef.current = armed
   const lettersRef = useRef(toIndices(initial))
   const positionRef = useRef(0)
   const submittedRef = useRef(false)
@@ -48,7 +52,7 @@ export function InitialsEntry({ score, onSubmit, touch, initial }: Props) {
   }
 
   useMenuKeys((code) => {
-    if (submittedRef.current) return
+    if (submittedRef.current || !armedRef.current) return
     const audio = getAudio()
 
     if (code === 'ArrowUp' || code === 'ArrowDown') {
@@ -76,7 +80,7 @@ export function InitialsEntry({ score, onSubmit, touch, initial }: Props) {
   })
 
   return (
-    <div className="overlay">
+    <div className="overlay" data-settling={armed ? undefined : 'true'}>
       <p className="overlay-kicker">NEW HIGH SCORE</p>
       <p className="overlay-title">{formatScore(score)}</p>
       <div className="initials">

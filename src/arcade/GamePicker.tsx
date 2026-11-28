@@ -153,9 +153,6 @@ function CabinetArt({ id, accent }: { id: string; accent: string }) {
   const common = { stroke: accent, fill: 'none', strokeWidth: 2, strokeLinecap: 'round' as const }
   return (
     <svg className="cabinet-art" viewBox="0 0 64 64" aria-hidden="true">
-      {id === 'coil' && (
-        <path {...common} d="M12 20h24v12H20v12h32" />
-      )}
       {id === 'descent' && (
         <>
           <path {...common} d="M32 14l8 14H24z" />

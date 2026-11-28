@@ -1,7 +1,7 @@
 /**
  * High scores in `localStorage`. Nothing leaves the device.
  *
- * Scores are keyed by game and mode so COIL's 60-second sprint and its endless
+ * Scores are keyed by game and mode so a game's DAILY board and its standard
  * run keep separate boards.
  */
 

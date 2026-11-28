@@ -107,7 +107,8 @@ export function glowDot(
 
 /** Resize the backing store for devicePixelRatio and return CSS pixel size. */
 export function fitCanvas(canvas: HTMLCanvasElement): { width: number; height: number } {
-  const dpr = Math.min(window.devicePixelRatio || 1, 2)
+  // Phones are 3x; capping at 2 left every game visibly soft on them.
+  const dpr = Math.min(window.devicePixelRatio || 1, 3)
   const rect = canvas.getBoundingClientRect()
   const width = Math.max(1, Math.round(rect.width))
   const height = Math.max(1, Math.round(rect.height))

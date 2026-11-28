@@ -18,6 +18,12 @@ interface Props {
 type Phase = 'loading' | 'playing' | 'paused' | 'gameover' | 'initials' | 'error'
 
 const HUD_INTERVAL_MS = 80
+/**
+ * End screens ignore input this long after they appear. A player tapping or
+ * mashing SPACE at the moment of death otherwise lands those presses on
+ * CONFIRM or PLAY AGAIN and never sees their score.
+ */
+export const END_SCREEN_GUARD_MS = 600
 
 /**
  * Hosts one game: owns the canvas, mounts the module, and renders the chrome
@@ -39,6 +45,19 @@ export function GameHost({ game, modeId, onExit }: Props) {
   // The rules stay reachable mid-run, because the moment you need them is
   // usually the moment you have just died to something you did not understand.
   const [showHelp, setShowHelp] = useState(false)
+  const [armed, setArmed] = useState(true)
+  const armedRef = useRef(true)
+
+  useEffect(() => {
+    if (phase !== 'gameover' && phase !== 'initials') return
+    armedRef.current = false
+    setArmed(false)
+    const id = window.setTimeout(() => {
+      armedRef.current = true
+      setArmed(true)
+    }, END_SCREEN_GUARD_MS)
+    return () => window.clearTimeout(id)
+  }, [phase])
 
   const mode = game.modes.find((m) => m.id === modeId) ?? game.modes[0]
   const modeName = mode?.name ?? modeId
@@ -136,7 +155,7 @@ export function GameHost({ game, modeId, onExit }: Props) {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.code === 'Space' || event.code === 'Enter') {
         event.preventDefault()
-        if (event.repeat) return
+        if (event.repeat || !armedRef.current) return
         getAudio().play(SFX.coin())
         restart()
       } else if (event.code === 'Escape') {
@@ -229,11 +248,12 @@ export function GameHost({ game, modeId, onExit }: Props) {
           onSubmit={handleInitials}
           touch={touch}
           initial={getLastInitials(window.localStorage)}
+          armed={armed}
         />
       )}
 
       {phase === 'gameover' && result && (
-        <div className="overlay">
+        <div className="overlay" data-settling={armed ? undefined : 'true'}>
           <p className="overlay-kicker">{game.name} · {modeName}</p>
           <p className="overlay-title">{formatScore(result.score)}</p>
           <p className="overlay-body">{result.summary}</p>

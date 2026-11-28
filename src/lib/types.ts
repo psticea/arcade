@@ -47,7 +47,7 @@ export type GameEventName = keyof GameEvents
 
 export interface GameOptions {
   seed: number
-  /** Optional per-game variant, e.g. COIL's 'endless' | 'sprint'. */
+  /** Optional per-game variant, e.g. 'standard' | 'daily'. */
   mode?: string
 }
 
