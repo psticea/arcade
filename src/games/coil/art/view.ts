@@ -31,6 +31,10 @@ export interface CoilView {
   deathAge: number
   /** Last pot value, for pulsing the pot readouts when it changes. */
   potPulse: number
+  /** 1 on an empty PHASE press, decays: flashes the charges red. */
+  dudFlash: number
+  /** 1 when a pot fizzles on its fuse, decays. */
+  fizzleFlash: number
   /** Swallowed pickups travelling down the body as bulges. */
   swallows: { age: number; hot: boolean }[]
 }
@@ -45,6 +49,8 @@ export function createView(): CoilView {
     bankFlash: 0,
     deathAge: -1,
     potPulse: 0,
+    dudFlash: 0,
+    fizzleFlash: 0,
     swallows: [],
   }
 }
@@ -64,6 +70,10 @@ export function updateView(view: CoilView, state: CoilState, events: StepEvents,
   view.gulp = Math.max(0, view.gulp - dt * 5)
   view.bankFlash = Math.max(0, view.bankFlash - dt * 2.2)
   view.potPulse = Math.max(0, view.potPulse - dt * 3)
+  view.dudFlash = Math.max(0, view.dudFlash - dt * 4)
+  view.fizzleFlash = Math.max(0, view.fizzleFlash - dt * 1.8)
+  if (events.phaseDud) view.dudFlash = 1
+  if (events.fizzled) view.fizzleFlash = 1
   if (view.deathAge >= 0) view.deathAge += dt
 
   if (events.ate) {

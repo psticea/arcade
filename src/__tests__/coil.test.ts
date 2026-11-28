@@ -15,6 +15,8 @@ import {
   createState,
   currentSpeed,
   enclosureScore,
+  fuseSlack,
+  GAIN_CAP,
   moveProgress,
   queueTurn,
   spawnPair,
@@ -212,15 +214,26 @@ describe('COIL simulation', () => {
       expect(state.growth).toBeGreaterThan(0)
     })
 
+    it('past the gain cap, each ember pays the same', () => {
+      const state = started(18)
+      state.combo = GAIN_CAP + 3
+      state.pot = 1000
+      state.fuse = 10
+      placePickupInFront(state, 'hot')
+      expect(untilMove(state).potGain).toBe(HOT_POINTS * GAIN_CAP)
+    })
+
     it('a safe pickup banks the pot plus its own points and cools you down', () => {
       const state = started(9)
       state.pot = 600
+      state.fuse = 10
       state.combo = 4
       placePickupInFront(state, 'safe')
       const events = untilMove(state)
       expect(events.banked).toBe(600 + SAFE_POINTS)
       expect(state.score).toBe(600 + SAFE_POINTS)
       expect(state.pot).toBe(0)
+      expect(state.fuse).toBe(0)
       expect(state.combo).toBe(0)
       expect(state.bestBank).toBe(600)
       expect(state.banks).toBe(1)
@@ -231,6 +244,7 @@ describe('COIL simulation', () => {
       const state = started(10)
       state.score = 120
       state.pot = 450
+      state.fuse = 10
       lay(state, { x: 0, y: 5 }, { x: -1, y: 0 })
       run(state, 1)
       expect(state.alive).toBe(false)
@@ -238,15 +252,59 @@ describe('COIL simulation', () => {
       expect(state.lostPot).toBe(450)
     })
 
-    it('surviving the sprint clock banks the pot', () => {
+    it('the sprint whistle forfeits whatever is still riding', () => {
       const state = started(11, 'sprint')
+      state.score = 200
       state.pot = 300
+      state.fuse = 10
       state.elapsed = SPRINT_SECONDS - DT / 2
       const events = step(state, NEUTRAL, DT, createRng(1))
       expect(events.died).toBe('timeup')
-      expect(events.banked).toBe(300)
-      expect(state.score).toBe(300)
-      expect(state.lostPot).toBe(0)
+      expect(state.score).toBe(200)
+      expect(state.lostPot).toBe(300)
+    })
+  })
+
+  describe('the fuse', () => {
+    it('an ember lights the fuse with the path to the farther pickup plus the slack', () => {
+      const state = started(19)
+      placePickupInFront(state, 'hot')
+      untilMove(state)
+      expect(state.pot).toBeGreaterThan(0)
+      const head = state.snake[0]!
+      // Path length is never shorter than Manhattan distance, so this is a floor.
+      const farthest = Math.max(...state.pickups.map((p) => Math.abs(p.x - head.x) + Math.abs(p.y - head.y)))
+      expect(state.fuseMax).toBeGreaterThanOrEqual(farthest / currentSpeed(state) + fuseSlack(1) - 1e-9)
+      expect(state.fuse).toBeCloseTo(state.fuseMax, 5)
+    })
+
+    it('the slack shrinks with the chain but never vanishes', () => {
+      expect(fuseSlack(1)).toBeGreaterThan(fuseSlack(4))
+      expect(fuseSlack(4)).toBeGreaterThan(fuseSlack(8))
+      expect(fuseSlack(100)).toBeGreaterThan(0)
+    })
+
+    it('burning out fizzles the pot and the chain, but the run goes on', () => {
+      const state = started(20)
+      lay(state, { x: 7, y: 20 }, { x: 0, y: -1 })
+      state.pot = 350
+      state.combo = 3
+      state.fuse = 0.05
+      state.fuseMax = 2
+      const events = run(state, 0.1)
+      expect(events.some((e) => e.fizzled === 350)).toBe(true)
+      expect(state.alive).toBe(true)
+      expect(state.pot).toBe(0)
+      expect(state.combo).toBe(0)
+      expect(state.score).toBe(0)
+      expect(state.fizzledPoints).toBe(350)
+    })
+
+    it('does not burn while nothing is riding', () => {
+      const state = started(21)
+      lay(state, { x: 7, y: 20 }, { x: 0, y: -1 })
+      const events = run(state, 1)
+      expect(events.some((e) => e.fizzled !== undefined)).toBe(false)
     })
   })
 
@@ -275,6 +333,22 @@ describe('COIL simulation', () => {
         expect(enclosureScore(hot.x, hot.y, occupied)).toBeGreaterThan(enclosureScore(safe.x, safe.y, occupied))
         // Never anywhere on the line straight ahead of the waiting snake, so it is never banked by accident.
         expect(safe.x === head.x && safe.y < head.y).toBe(false)
+      }
+    })
+
+    it('never feeds an ember to a snake riding the wall, or straight ahead of it', () => {
+      for (let seed = 0; seed < 60; seed++) {
+        const state = createState(createRng(seed))
+        // Heading down the left wall.
+        lay(state, { x: 0, y: 10 }, { x: 0, y: 1 }, 5)
+        const hot = spawnPair(state, createRng(seed)).find((p) => p.kind === 'hot')!
+        expect(hot.x).not.toBe(0)
+      }
+      for (let seed = 0; seed < 60; seed++) {
+        const state = createState(createRng(seed))
+        lay(state, { x: 7, y: 12 }, { x: 1, y: 0 }, 4)
+        const hot = spawnPair(state, createRng(seed)).find((p) => p.kind === 'hot')!
+        expect(hot.y === 12 && hot.x > 7).toBe(false)
       }
     })
 
@@ -313,11 +387,12 @@ describe('COIL simulation', () => {
       expect(state.phaseTimer).toBeCloseTo(PHASE_DURATION, 5)
     })
 
-    it('cannot be used without a charge', () => {
+    it('cannot be used without a charge, and says so', () => {
       const state = started(13)
       state.phaseCharges = 0
       const events = step(state, { dx: 0, dy: 0, phase: true }, DT, createRng(1))
       expect(events.phased).toBeUndefined()
+      expect(events.phaseDud).toBe(true)
       expect(state.phaseTimer).toBe(0)
     })
 

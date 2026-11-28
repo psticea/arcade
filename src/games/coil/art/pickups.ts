@@ -99,12 +99,12 @@ function drawPearl(
 ): void {
   const x = (pickup.x + 0.5) * cell
   const y = (pickup.y + 0.5) * cell
-  const r = cell * 0.3 * pop
+  const r = cell * 0.4 * pop
 
   ctx.globalAlpha = 0.4
   ctx.fillStyle = '#000000'
   ctx.beginPath()
-  ctx.ellipse(x + cell * 0.04, y + cell * 0.2, r * 0.95, r * 0.4, 0, 0, Math.PI * 2)
+  ctx.ellipse(x + cell * 0.04, y + cell * 0.22, r * 0.95, r * 0.4, 0, 0, Math.PI * 2)
   ctx.fill()
   ctx.globalAlpha = 1
 
@@ -116,16 +116,28 @@ function drawPearl(
   ctx.beginPath()
   ctx.arc(x, y, r, 0, Math.PI * 2)
   ctx.fill()
+  ctx.strokeStyle = 'rgba(20, 30, 45, 0.7)'
+  ctx.lineWidth = Math.max(1, cell * 0.05)
+  ctx.stroke()
 
   if (state.pot <= 0 || !state.alive) return
 
-  // The pot is riding: ring the pearl in gold and show what it would bank.
-  const breathe = 0.5 + 0.5 * Math.sin(view.time * 5)
-  ctx.strokeStyle = PALETTE.gold
-  ctx.globalAlpha = 0.55 + breathe * 0.35
-  ctx.lineWidth = Math.max(1.5, cell * 0.08)
+  // The pot is riding: ring the pearl in gold — the ring is the fuse, burning
+  // down clockwise — and show what eating it would bank.
+  const left = state.fuseMax > 0 ? Math.max(0, state.fuse / state.fuseMax) : 1
+  const urgent = state.fuse < 1.2
+  const breathe = 0.5 + 0.5 * Math.sin(view.time * (urgent ? 16 : 5))
+  const ringR = cell * (0.62 + breathe * 0.05) * pop
+  ctx.lineWidth = Math.max(2, cell * 0.11)
+  ctx.lineCap = 'round'
+  ctx.strokeStyle = 'rgba(243, 210, 122, 0.18)'
   ctx.beginPath()
-  ctx.arc(x, y, cell * (0.5 + breathe * 0.06) * pop, 0, Math.PI * 2)
+  ctx.arc(x, y, ringR, 0, Math.PI * 2)
+  ctx.stroke()
+  ctx.strokeStyle = urgent ? PALETTE.hotEdge : PALETTE.gold
+  ctx.globalAlpha = 0.7 + breathe * 0.3
+  ctx.beginPath()
+  ctx.arc(x, y, ringR, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * left)
   ctx.stroke()
   ctx.globalAlpha = 1
 
@@ -135,7 +147,7 @@ function drawPearl(
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
   const above = pickup.y > 0
-  const ly = above ? y - cell * 0.95 : y + cell * 0.95
+  const ly = above ? y - cell * 1.1 : y + cell * 1.1
   const half = ctx.measureText(label).width / 2 + 3
   const lx = Math.max(half, Math.min(GRID_W * cell - half, x))
   ctx.lineWidth = 4

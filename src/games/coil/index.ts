@@ -137,7 +137,7 @@ const coil: GameModule = {
       stopDrones()
       const lost = state.lostPot
       const summary = state.cause === 'timeup'
-        ? 'Time. Everything riding was banked.'
+        ? lost > 0 ? `Time — with ${lost} still riding. Bank before the whistle.` : 'Time. Everything was banked.'
         : lost > 0
           ? `${state.cause === 'wall' ? 'Hit the wall' : 'Bit your own tail'} with ${lost} unbanked. One too many.`
           : state.cause === 'wall' ? 'You met the wall.' : 'You bit your own tail.'
@@ -145,8 +145,10 @@ const coil: GameModule = {
         score: state.score,
         summary,
         stats: [
-          { label: state.cause === 'timeup' ? 'BEST BANK' : 'LOST', value: String(state.cause === 'timeup' ? state.bestBank : lost) },
+          { label: 'LOST', value: String(lost) },
+          { label: 'BEST BANK', value: String(state.bestBank) },
           { label: 'BEST CHAIN', value: `×${state.bestCombo}` },
+          { label: 'FIZZLED', value: String(state.fizzledPoints) },
           { label: 'BANKS', value: String(state.banks) },
           { label: 'LENGTH', value: String(state.snake.length) },
           { label: 'TIME', value: `${state.elapsed.toFixed(1)}s` },
@@ -165,8 +167,20 @@ const coil: GameModule = {
         bed = audio.drone(55, 0.03)
         heatDrone = audio.drone(110, 0)
       }
-      if (events.turned) {
-        audio.play({ frequency: 1250, duration: 0.025, waveform: 'triangle', volume: 0.05, jitter: 0.03 })
+      if (events.phaseDud) {
+        audio.play({ frequency: 140, endFrequency: 90, duration: 0.09, waveform: 'square', volume: 0.14 })
+        buzz(8)
+      }
+
+      if (events.fizzled && head) {
+        audio.noise(0.5, 0.22, 2400)
+        audio.play({ frequency: 330, endFrequency: 140, duration: 0.45, waveform: 'triangle', volume: 0.22 })
+        juice.burst(hx, hy, { count: 16, speed: [20, 90], life: [0.5, 1], size: [2, 4], hue: 30 })
+        addPopup(view, {
+          x: head.x, y: head.y, text: `FIZZLED −${events.fizzled}`,
+          color: '#a9b4b0', size: 0.62, life: 1.3,
+        })
+        buzz([20, 30, 20])
       }
 
       if (events.ate === 'hot' && head) {
@@ -219,11 +233,10 @@ const coil: GameModule = {
         stopDrones()
         if (events.died === 'timeup') {
           endingIn = TIMEUP_BEAT
-          const banked = events.banked ?? 0
           audio.play({ frequency: 523, endFrequency: 1046, duration: 0.4, waveform: 'triangle', volume: 0.3 })
-          if (banked > 0 && head) {
-            addPopup(view, { x: head.x, y: head.y, text: `BANK +${banked}`, color: PALETTE.gold, size: 0.9, life: 1.2 })
-            juice.burst(hx, hy, { count: 30, speed: [60, 240], life: [0.4, 0.9], hue: 45 })
+          if (state.lostPot > 0 && head) {
+            addPopup(view, { x: head.x, y: head.y, text: `−${state.lostPot}`, color: PALETTE.danger, size: 0.9, life: 1.2 })
+            juice.burst(hx, hy, { count: 20, speed: [30, 140], life: [0.5, 1], hue: 30 })
           }
         } else {
           endingIn = DEATH_BEAT
@@ -254,6 +267,25 @@ const coil: GameModule = {
       heatDrone?.setVolume(0.028 * view.heat)
     }
 
+    // The fuse ticks in its last stretch, faster as it burns down.
+    let tickIn = 0
+    const updateFuseTick = (dt: number) => {
+      if (state.pot <= 0 || !state.alive || state.fuse > 1.5) {
+        tickIn = 0
+        return
+      }
+      tickIn -= dt
+      if (tickIn > 0) return
+      tickIn = 0.12 + state.fuse * 0.18
+      audio.play({ frequency: 1800, duration: 0.03, waveform: 'square', volume: 0.06, jitter: 0 })
+    }
+
+    /** Feedback the instant a turn is accepted, not when the next cell is reached. */
+    const turnTick = () => {
+      audio.play({ frequency: 1250, duration: 0.03, waveform: 'triangle', volume: 0.08, jitter: 0.03 })
+      buzz(6)
+    }
+
     const loop = createGameLoop({
       step(dt) {
         if (finished) return
@@ -270,7 +302,10 @@ const coil: GameModule = {
         let started = false
         for (const [dx, dy] of pendingTurns) {
           const was = state.started
-          if (queueTurn(state, dx, dy) && !was) started = true
+          if (queueTurn(state, dx, dy)) {
+            if (!was) started = true
+            else turnTick()
+          }
         }
         pendingTurns.length = 0
 
@@ -287,6 +322,7 @@ const coil: GameModule = {
         react(events)
         updateView(view, state, events, dt)
         updateDrones(dt)
+        updateFuseTick(dt)
         input.endFrame()
         emitHud()
       },

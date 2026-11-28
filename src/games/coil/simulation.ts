@@ -10,12 +10,19 @@ import type { Rng } from '../../lib/prng.ts'
  * board, so the question every few seconds is the one the game is about: one
  * more, or cash out?
  *
+ * A riding pot burns on a **fuse**. Each ember relights it with exactly enough
+ * time to reach the next ember (or the pearl) by the shortest open path, plus a
+ * slack that shrinks as the chain grows. Early in a chain the next ember is a
+ * stroll; deep in one, only a clean line gets there, and a coiled body in the
+ * way means the pearl is the right call. Let the fuse run out and the pot
+ * fizzles — the run goes on, the points do not.
+ *
  * No rendering and no DOM, so it can be stepped deterministically in tests.
  */
 
 /** Portrait, because the phone it is played on is portrait. */
 export const GRID_W = 15
-export const GRID_H = 24
+export const GRID_H = 26
 
 export const PHASE_DURATION = 0.5
 export const START_PHASE_CHARGES = 1
@@ -27,10 +34,21 @@ export const SPEED_PER_COMBO = 0.5
 export const MAX_SPEED = 12
 
 export const SAFE_POINTS = 10
-/** The n-th hot pickup in a chain adds HOT_POINTS × n to the pot. */
+/**
+ * The n-th hot pickup in a chain adds HOT_POINTS × min(n, GAIN_CAP) to the pot.
+ * The cap matters: past it each ember pays the same while the fuse keeps
+ * shortening and the pot at stake keeps growing, so there is always a point
+ * where banking is right.
+ */
 export const HOT_POINTS = 50
+export const GAIN_CAP = 6
 export const HOT_GROWTH = 2
 export const SAFE_GROWTH = 1
+
+/** Fuse slack: seconds beyond the shortest path, for the first ember of a chain. */
+export const FUSE_SLACK_BASE = 3.6
+export const FUSE_SLACK_PER_CHAIN = 0.4
+export const FUSE_SLACK_MIN = 0.5
 
 /**
  * How long a blocked head waits for a turn before the hit counts. A snake that
@@ -44,6 +62,8 @@ export const TURN_BUFFER = 3
 
 /** Hot pickups never spawn closer than this to the head. */
 export const HOT_MIN_DISTANCE = 5
+/** How much the board edge counts toward an ember's "tightness", relative to body. */
+export const HOT_WALL_WEIGHT = 0.6
 
 export interface Cell {
   x: number
@@ -84,6 +104,13 @@ export interface CoilState {
   hotEaten: number
   /** The pot that was on the table when the run ended. */
   lostPot: number
+  /** Seconds left before a riding pot fizzles. 0 when nothing is riding. */
+  fuse: number
+  /** What the fuse was lit with, for drawing how much is left. */
+  fuseMax: number
+  /** Pots lost to the fuse this run. */
+  fizzles: number
+  fizzledPoints: number
   phaseCharges: number
   phaseTimer: number
   moveTimer: number
@@ -120,6 +147,10 @@ export function createState(rng: Rng, mode: 'endless' | 'sprint' = 'endless'): C
     pickupsEaten: 0,
     hotEaten: 0,
     lostPot: 0,
+    fuse: 0,
+    fuseMax: 0,
+    fizzles: 0,
+    fizzledPoints: 0,
     phaseCharges: START_PHASE_CHARGES,
     phaseTimer: 0,
     moveTimer: 0,
@@ -156,9 +187,13 @@ export interface StepEvents {
   ate?: PickupKind
   /** Points added to the pot by a hot pickup. */
   potGain?: number
-  /** Points moved into the score by a safe pickup or the sprint whistle. */
+  /** Points moved into the score by a safe pickup. */
   banked?: number
+  /** A riding pot burned out on its fuse; this many points were lost. */
+  fizzled?: number
   phased?: boolean
+  /** PHASE pressed with no charge left. */
+  phaseDud?: boolean
   stalled?: boolean
   died?: DeathCause
 }
@@ -225,23 +260,39 @@ export function step(state: CoilState, input: CoilInput, dt: number, rng: Rng): 
   state.elapsed += dt
 
   if (state.mode === 'sprint' && state.elapsed >= SPRINT_SECONDS) {
-    // Surviving the clock banks whatever is riding — the sprint rewards nerve.
-    if (state.pot > 0) {
-      events.banked = state.pot
-      bank(state)
-    }
+    // Only banked points count, at the whistle as anywhere else: a pot still
+    // riding when time runs out is lost, so the last seconds are a race to a pearl.
     state.alive = false
     state.cause = 'timeup'
+    state.lostPot = state.pot
+    state.pot = 0
     events.died = 'timeup'
     return events
   }
 
   if (state.phaseTimer > 0) state.phaseTimer = Math.max(0, state.phaseTimer - dt)
 
-  if (input.phase && state.phaseCharges > 0 && state.phaseTimer <= 0) {
-    state.phaseCharges -= 1
-    state.phaseTimer = PHASE_DURATION
-    events.phased = true
+  if (input.phase && state.phaseTimer <= 0) {
+    if (state.phaseCharges > 0) {
+      state.phaseCharges -= 1
+      state.phaseTimer = PHASE_DURATION
+      events.phased = true
+    } else {
+      events.phaseDud = true
+    }
+  }
+
+  if (state.pot > 0) {
+    state.fuse -= dt
+    if (state.fuse <= 0) {
+      events.fizzled = state.pot
+      state.fizzles += 1
+      state.fizzledPoints += state.pot
+      state.pot = 0
+      state.combo = 0
+      state.fuse = 0
+      state.fuseMax = 0
+    }
   }
 
   if (state.stalled) {
@@ -348,7 +399,7 @@ function consume(state: CoilState, pickup: Pickup, rng: Rng, events: StepEvents)
   if (pickup.kind === 'hot') {
     state.combo += 1
     state.bestCombo = Math.max(state.bestCombo, state.combo)
-    const gain = HOT_POINTS * state.combo
+    const gain = HOT_POINTS * Math.min(state.combo, GAIN_CAP)
     state.pot += gain
     state.growth += HOT_GROWTH
     state.hotEaten += 1
@@ -365,28 +416,54 @@ function consume(state: CoilState, pickup: Pickup, rng: Rng, events: StepEvents)
   state.pickupsEaten += 1
   events.ate = pickup.kind
   state.pickups = spawnPair(state, rng)
+  lightFuse(state)
 }
 
-/** Cells reachable from the head, treating the body (bar its tail) as walls. */
-function reachableFromHead(state: CoilState): Set<string> {
+export function fuseSlack(combo: number): number {
+  return Math.max(FUSE_SLACK_MIN, FUSE_SLACK_BASE - FUSE_SLACK_PER_CHAIN * (combo - 1))
+}
+
+/**
+ * Relight the fuse for a riding pot: the time to reach the farther of the two
+ * pickups by the shortest open path at the current speed, plus the slack. Both
+ * are always reachable in time on a clean line, so a fizzle is a routing or
+ * nerve failure, never a trick.
+ */
+function lightFuse(state: CoilState): void {
+  if (state.pot <= 0) {
+    state.fuse = 0
+    state.fuseMax = 0
+    return
+  }
+  const distances = pathDistances(state)
+  let farthest = 0
+  for (const p of state.pickups) {
+    farthest = Math.max(farthest, distances.get(`${p.x},${p.y}`) ?? 0)
+  }
+  state.fuse = farthest / currentSpeed(state) + fuseSlack(state.combo)
+  state.fuseMax = state.fuse
+}
+
+/** Shortest open-path length from the head to every reachable cell, body (bar its tail) blocking. */
+function pathDistances(state: CoilState): Map<string, number> {
   const head = state.snake[0]
-  const reached = new Set<string>()
-  if (!head) return reached
+  const dist = new Map<string, number>()
+  if (!head) return dist
   const blocked = new Set(state.snake.slice(1, -1).map((c) => `${c.x},${c.y}`))
   const queue: Cell[] = [head]
-  reached.add(`${head.x},${head.y}`)
-  while (queue.length > 0) {
-    const cell = queue.pop()
-    if (!cell) break
+  dist.set(`${head.x},${head.y}`, 0)
+  for (let i = 0; i < queue.length; i++) {
+    const cell = queue[i]!
+    const d = dist.get(`${cell.x},${cell.y}`) ?? 0
     for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
       const n = { x: cell.x + dx, y: cell.y + dy }
       const key = `${n.x},${n.y}`
-      if (outOfBounds(n) || blocked.has(key) || reached.has(key)) continue
-      reached.add(key)
+      if (outOfBounds(n) || blocked.has(key) || dist.has(key)) continue
+      dist.set(key, d + 1)
       queue.push(n)
     }
   }
-  return reached
+  return dist
 }
 
 interface Candidate {
@@ -409,7 +486,7 @@ export function spawnPair(state: CoilState, rng: Rng): Pickup[] {
   const head = state.snake[0]
   if (!head) return []
   const occupied = new Set(state.snake.map((c) => `${c.x},${c.y}`))
-  const reachable = reachableFromHead(state)
+  const reachable = pathDistances(state)
 
   const all: Candidate[] = []
   for (let y = 0; y < GRID_H; y++) {
@@ -430,18 +507,24 @@ export function spawnPair(state: CoilState, rng: Rng): Pickup[] {
   if (open.length === 1) return [{ ...open[0]!.cell, kind: 'safe' }]
   const pool = open
 
-  const farEnough = pool.filter((c) => c.distance >= HOT_MIN_DISTANCE)
-  const hotSource = (farEnough.length > 0 ? farEnough : pool)
-    .sort((a, b) => b.enclosure - a.enclosure)
-  const hotPool = hotSource.slice(0, Math.max(3, Math.ceil(hotSource.length * 0.1)))
-  const hot = pick(hotPool, rng)
-  if (!hot) return []
-
   const ahead = (c: Cell) => {
     const along = (c.x - head.x) * state.direction.x + (c.y - head.y) * state.direction.y
     const across = Math.abs((c.x - head.x) * state.direction.y - (c.y - head.y) * state.direction.x)
     return across === 0 && along > 0
   }
+  // No free embers on the line you are already on: not straight ahead, and not
+  // along the wall the head is riding — or a lap of the border would feed itself.
+  const onHeadsWall = (c: Cell) =>
+    (head.x === 0 && c.x === 0) || (head.y === 0 && c.y === 0)
+    || (head.x === GRID_W - 1 && c.x === GRID_W - 1) || (head.y === GRID_H - 1 && c.y === GRID_H - 1)
+  const fair = pool.filter((c) => c.distance >= HOT_MIN_DISTANCE && !ahead(c.cell) && !onHeadsWall(c.cell))
+  const hotSource = (fair.length > 0 ? fair : pool)
+    .map((c) => ({ ...c, tight: enclosureScore(c.cell.x, c.cell.y, occupied, HOT_WALL_WEIGHT) }))
+    .sort((a, b) => b.tight - a.tight)
+  const hotPool = hotSource.slice(0, Math.max(3, Math.ceil(hotSource.length * 0.1)))
+  const hot = pick(hotPool, rng)
+  if (!hot) return []
+
   const notHot = pool.filter((c) => (c.cell.x !== hot.cell.x || c.cell.y !== hot.cell.y) && !ahead(c.cell))
   // Nowhere off the line ahead: offer no pearl this time rather than one the
   // snake would bank by accident.
@@ -467,17 +550,19 @@ function pick<T>(items: readonly T[], rng: Rng): T | undefined {
 
 /**
  * How boxed-in a cell is: blocked cells (body or outside the walls) in the 5×5
- * around it, the adjacent ring weighted double.
+ * around it, the adjacent ring weighted double. `wallWeight` scales how much the
+ * board edge counts against the body, so embers can prefer your coils to the rim.
  */
-export function enclosureScore(x: number, y: number, occupied: Set<string>): number {
+export function enclosureScore(x: number, y: number, occupied: Set<string>, wallWeight = 1): number {
   let score = 0
   for (let dy = -2; dy <= 2; dy++) {
     for (let dx = -2; dx <= 2; dx++) {
       if (dx === 0 && dy === 0) continue
       const nx = x + dx
       const ny = y + dy
-      const blocked = nx < 0 || ny < 0 || nx >= GRID_W || ny >= GRID_H || occupied.has(`${nx},${ny}`)
-      if (blocked) score += 3 - Math.max(Math.abs(dx), Math.abs(dy))
+      const weight = 3 - Math.max(Math.abs(dx), Math.abs(dy))
+      if (nx < 0 || ny < 0 || nx >= GRID_W || ny >= GRID_H) score += weight * wallWeight
+      else if (occupied.has(`${nx},${ny}`)) score += weight
     }
   }
   return score

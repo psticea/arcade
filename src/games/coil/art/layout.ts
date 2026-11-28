@@ -17,9 +17,20 @@ export interface BoardLayout {
 }
 
 const TOP_RESERVE = 74
-const BOTTOM_RESERVE_TOUCH = 126
+const BOTTOM_RESERVE_TOUCH = 146
 const BOTTOM_RESERVE_DESK = 48
 const SIDE_MARGIN = 12
+
+/**
+ * Where the shell's PHASE button sits on a touch screen, mirrored from the
+ * `.touch-split` / `.touch-thrust` rules in theme.css so the canvas can ring
+ * the button with its charges. The button is DOM, drawn over the canvas.
+ */
+export function phaseButton(width: number, height: number): { x: number; y: number; r: number } {
+  const landscape = width > height && height <= 460
+  const size = landscape ? 92 : width <= 380 ? 108 : 120
+  return { x: width - 10 - size / 2, y: height - 8 - size / 2, r: size / 2 }
+}
 
 export function computeLayout(width: number, height: number, touch: boolean): BoardLayout {
   const top = height > 520 ? TOP_RESERVE : 56
