@@ -123,8 +123,10 @@ export function render(
   const sx = juice.shakeX
   const sy = juice.shakeY
 
-  ctx.fillStyle = P.BACKDROP_BOTTOM
-  ctx.fillRect(0, 0, width, height)
+  if (sx !== 0 || sy !== 0) {
+    ctx.fillStyle = P.BACKDROP_BOTTOM
+    ctx.fillRect(0, 0, width, height)
+  }
   cacheScenery(view, layout, width, height)
   if (view.scenery) ctx.drawImage(view.scenery, sx, sy, width, height)
 
@@ -148,7 +150,7 @@ export function render(
   drawRunaways(ctx, view, T)
   ctx.restore()
 
-  if (view.veil) ctx.drawImage(view.veil, sx, sy, width, height)
+  drawVeil(ctx, view, layout, sx, sy)
 
   ctx.save()
   ctx.translate(ox + sx, oy + sy)
@@ -208,6 +210,25 @@ function drawSwipePad(ctx: CanvasRenderingContext2D, view: View, layout: Layout,
   ctx.fillStyle = 'rgba(255, 255, 255, 0.4)'
   ctx.fillText('SWIPE', cx, cy)
   ctx.restore()
+}
+
+/**
+ * Blit only the veil's two side strips, where the lanes run past the board:
+ * over the board it is fully transparent, and a full-screen blit every frame
+ * is the most expensive thing a phone would do here.
+ */
+function drawVeil(ctx: CanvasRenderingContext2D, view: View, layout: Layout, sx: number, sy: number): void {
+  const veil = view.veil
+  if (!veil) return
+  const { tile: T, ox, oy, w, h, ext } = layout
+  const dpr = veil.width / Math.max(1, ox * 2 + w)
+  const strip = ext * T + 2
+  const top = oy - 2
+  const tall = h + 12
+  for (const x of [ox - strip, ox + w - 2]) {
+    if (strip <= 2) continue
+    ctx.drawImage(veil, x * dpr, top * dpr, (strip + 2) * dpr, tall * dpr, x + sx, top + sy, strip + 2, tall)
+  }
 }
 
 /** Static scenery and the edge veil, repainted only when the canvas size changes. */
