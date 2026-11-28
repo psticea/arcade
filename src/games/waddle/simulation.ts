@@ -48,11 +48,12 @@ export const POND_STEP_TIME = 0.15
 export const FLAP_TIME = 0.3
 export const FLAP_RECHARGE = 1.6
 
-/** Half-widths for collisions, in squares. Ducklings are smaller targets. */
+/** Half-widths for collisions, in squares. Ducklings are smaller, forgiving targets. */
 export const DUCK_HALF = 0.32
-export const DUCKLING_HALF = 0.24
+export const DUCKLING_HALF = 0.19
 /** How far past a log's end a bird can stand and still be on it. */
 export const SUPPORT_SLACK = 0.18
+export const DUCKLING_SUPPORT_SLACK = 0.28
 
 export const READY_TIME = 1.2
 export const BUMP_TIME = 0.9
@@ -67,18 +68,38 @@ export const DIVE_UNDER_AT = 3.9
 
 export const POINTS = {
   pickup: 100,
-  delivery: 500,
-  clearStart: 10_000,
-  clearFloor: 2_000,
+  delivery: 650,
+  clearStart: 9_000,
+  clearFloor: 1_500,
   clearDrainPerSecond: 60,
   /** Every break in the line takes this off the level's clear bonus. */
-  clearBreakPenalty: 1_500,
+  clearBreakPenalty: 1_750,
 } as const
 
 export type LaneKind = 'car' | 'truck' | 'log' | 'turtle'
 export type Phase = 'ready' | 'play' | 'bumped' | 'clear' | 'over'
 export type BumpCause = 'car' | 'rapids'
 export type NestState = 'waiting' | 'following' | 'home'
+export type LevelTheme = 'park' | 'lorries' | 'turtles' | 'express' | 'rapids'
+
+export interface BreakRecord {
+  row: number
+  laneLabel: string
+  cause: BumpCause
+  divingTurtle: boolean
+  /** 1-based position in the line (1 = right behind Mama). */
+  ducklingPos: number
+  lineLength: number
+  lostCount: number
+}
+
+export interface BumpRecord {
+  row: number
+  laneLabel: string
+  cause: BumpCause
+  divingTurtle: boolean
+  lineLength: number
+}
 
 export interface Dir { x: number; y: number }
 
@@ -138,9 +159,12 @@ export interface WaddleState {
   trip: number
   queued: Dir | null
   queuedFlap: boolean
+  /** Ignore held directions after a bump until released or freshly pressed. */
+  respawnLock: boolean
   /** 0..1. Full means a flap is ready. */
   flap: number
   level: number
+  theme: LevelTheme
   lives: number
   score: number
   nextExtraLife: number
@@ -155,11 +179,19 @@ export interface WaddleState {
   elapsed: number
   stats: {
     delivered: number
+    deliveries: number
     biggestFamily: number
     bumps: number
     lost: number
+    breaks: number
     levelsCleared: number
     flaps: number
+    reachedNests: boolean
+    lastBreak: BreakRecord | null
+    worstBreak: BreakRecord | null
+    lastBump: BumpRecord | null
+    bumpCounts: { car: number; rapids: number; divingTurtle: number }
+    bumpLanes: Record<string, number>
   }
 }
 
@@ -188,8 +220,10 @@ export interface WaddleEvents {
    * caught; the rest were behind it in the line and panicked.
    */
   lost?: (Spot & { cause: BumpCause; hit: boolean })[]
+  /** Structured details of the break that caused `lost`, for coaching and end-of-run feedback. */
+  breakInfo?: BreakRecord
   delivered?: { count: number; points: number; x: number; y: number }
-  bumped?: { cause: BumpCause; x: number; y: number; scattered: Spot[]; final: boolean }
+  bumped?: { cause: BumpCause; x: number; y: number; scattered: Spot[]; final: boolean; info: BumpRecord }
   levelClear?: { level: number; bonus: number }
   levelStart?: number
   extraLife?: boolean
@@ -206,12 +240,15 @@ export function isRoad(row: number): boolean {
 
 /** Difficulty for a level, in one place so the briefing can quote it. */
 export function levelParams(level: number) {
+  const speed = level === 1 ? 0.72
+    : level <= 5 ? 1.0 + 0.14 * (level - 2)
+      : Math.min(2.05, 1.42 + 0.07 * (level - 5))
   return {
-    speed: Math.min(2.6, 1 + 0.12 * (level - 1)),
+    speed,
     divers: level >= 2,
     shortLogs: level >= 4,
-    roadGap: Math.max(2.0, 2.6 - 0.08 * (level - 1)),
-    riverGapMax: Math.min(3.4, 2.6 + 0.1 * (level - 1)),
+    roadGap: level === 1 ? 4.4 : Math.max(2.15, 2.6 - 0.06 * (level - 2)),
+    riverGapMax: Math.min(3.0, 2.5 + 0.08 * (level - 1)),
   }
 }
 
@@ -220,24 +257,102 @@ export function gapBounds(kind: LaneKind, level: number): { min: number; max: nu
   const p = levelParams(level)
   return kind === 'log' || kind === 'turtle'
     ? { min: 1.2, max: p.riverGapMax }
-    : { min: p.roadGap, max: p.roadGap + 2.2 }
+    : { min: p.roadGap, max: p.roadGap + (level === 1 ? 3.2 : 2.2) }
 }
 
-interface LaneSpec { row: number; kind: LaneKind; dir: 1 | -1; speed: number }
+interface LaneSpec { row: number; kind: LaneKind; dir: 1 | -1; speed: number; diveChance?: number; longLog?: boolean }
 
-/** Top to bottom. Directions alternate so every lane reads at a glance. */
-const LANE_SPECS: LaneSpec[] = [
-  { row: 1, kind: 'log', dir: 1, speed: 1.1 },
-  { row: 2, kind: 'turtle', dir: -1, speed: 1.3 },
-  { row: 3, kind: 'log', dir: 1, speed: 0.8 },
-  { row: 4, kind: 'turtle', dir: -1, speed: 1.1 },
-  { row: 5, kind: 'log', dir: 1, speed: 0.95 },
-  { row: 7, kind: 'car', dir: -1, speed: 1.5 },
-  { row: 8, kind: 'car', dir: 1, speed: 2.0 },
-  { row: 9, kind: 'truck', dir: -1, speed: 0.9 },
-  { row: 10, kind: 'car', dir: 1, speed: 1.35 },
-  { row: 11, kind: 'car', dir: -1, speed: 1.0 },
-]
+const EARLY_THEMES: readonly LevelTheme[] = ['lorries', 'turtles', 'rapids']
+const LATE_THEMES: readonly LevelTheme[] = ['lorries', 'turtles', 'rapids', 'express']
+
+export function themeBannerSub(theme: LevelTheme): string {
+  switch (theme) {
+    case 'lorries': return 'AUTUMN RUSH · TWO LORRY LANES'
+    case 'turtles': return 'RAINY TIDE · EXTRA DIVING TURTLES'
+    case 'express': return 'TWILIGHT EXPRESS · TWO FAST LANES'
+    case 'rapids': return 'DUSK CURRENT · FAST RIVER LOGS'
+    case 'park': return `${NEST_COLS.length} DUCKLINGS WAITING`
+  }
+}
+
+function chooseTheme(level: number, previous: LevelTheme, rng: Rng): LevelTheme {
+  if (level < 5) return 'park'
+  const pool = level >= 8 ? LATE_THEMES : EARLY_THEMES
+  const options = pool.filter((t) => t !== previous)
+  return options[rng.int(0, options.length - 1)] ?? 'lorries'
+}
+
+/** Top to bottom. Directions always alternate so every lane reads at a glance. */
+function laneSpecsFor(level: number, theme: LevelTheme, rng: Rng): LaneSpec[] {
+  const flip: 1 | -1 = rng.chance(0.5) ? -1 : 1
+  const d = (base: 1 | -1): 1 | -1 => (base * flip) as 1 | -1
+
+  // River rows 1..5
+  let river: LaneSpec[]
+  if (theme === 'turtles') {
+    river = [
+      { row: 1, kind: 'turtle', dir: d(1), speed: 1.15, diveChance: 0.55 },
+      { row: 2, kind: 'log', dir: d(-1), speed: 1.0 },
+      { row: 3, kind: 'turtle', dir: d(1), speed: 1.05, diveChance: 0.55 },
+      { row: 4, kind: 'log', dir: d(-1), speed: 0.9 },
+      { row: 5, kind: 'turtle', dir: d(1), speed: 1.1, diveChance: 0.5 },
+    ]
+  } else if (theme === 'rapids') {
+    river = [
+      { row: 1, kind: 'log', dir: d(1), speed: 1.35, longLog: true },
+      { row: 2, kind: 'turtle', dir: d(-1), speed: 1.25 },
+      { row: 3, kind: 'log', dir: d(1), speed: 1.25, longLog: true },
+      { row: 4, kind: 'turtle', dir: d(-1), speed: 1.1 },
+      { row: 5, kind: 'log', dir: d(1), speed: 0.95 },
+    ]
+  } else {
+    river = [
+      { row: 1, kind: 'log', dir: d(1), speed: 1.1 },
+      { row: 2, kind: 'turtle', dir: d(-1), speed: 1.3 },
+      { row: 3, kind: 'log', dir: d(1), speed: 0.8 },
+      { row: 4, kind: 'turtle', dir: d(-1), speed: 1.1 },
+      { row: 5, kind: 'log', dir: d(1), speed: 0.95 },
+    ]
+  }
+
+  // Road rows 7..11. Level 1 keeps row 11 calm; level 2+ adds light seeded swaps.
+  let road: LaneSpec[]
+  if (theme === 'lorries') {
+    road = [
+      { row: 7, kind: 'car', dir: d(-1), speed: 1.45 },
+      { row: 8, kind: 'truck', dir: d(1), speed: 0.95 },
+      { row: 9, kind: 'car', dir: d(-1), speed: 1.9 },
+      { row: 10, kind: 'truck', dir: d(1), speed: 0.85 },
+      { row: 11, kind: 'car', dir: d(-1), speed: 1.05 },
+    ]
+  } else if (theme === 'express') {
+    road = [
+      { row: 7, kind: 'car', dir: d(-1), speed: 1.72 },
+      { row: 8, kind: 'car', dir: d(1), speed: 1.78 },
+      { row: 9, kind: 'truck', dir: d(-1), speed: 0.9 },
+      { row: 10, kind: 'car', dir: d(1), speed: 1.3 },
+      { row: 11, kind: 'car', dir: d(-1), speed: 1.0 },
+    ]
+  } else if (level >= 2 && rng.chance(0.5)) {
+    road = [
+      { row: 7, kind: 'car', dir: d(-1), speed: 1.95 },
+      { row: 8, kind: 'car', dir: d(1), speed: 1.45 },
+      { row: 9, kind: 'car', dir: d(-1), speed: 1.3 },
+      { row: 10, kind: 'truck', dir: d(1), speed: 0.9 },
+      { row: 11, kind: 'car', dir: d(-1), speed: 0.95 },
+    ]
+  } else {
+    road = [
+      { row: 7, kind: 'car', dir: d(-1), speed: 1.5 },
+      { row: 8, kind: 'car', dir: d(1), speed: 2.0 },
+      { row: 9, kind: 'truck', dir: d(-1), speed: 0.9 },
+      { row: 10, kind: 'car', dir: d(1), speed: 1.35 },
+      { row: 11, kind: 'car', dir: d(-1), speed: level === 1 ? 0.85 : 1.0 },
+    ]
+  }
+
+  return [...river, ...road]
+}
 
 /**
  * Lay a lane's things out round the ring so that every gap — including the one
@@ -250,7 +365,7 @@ function makeLane(spec: LaneSpec, level: number, rng: Rng): Lane {
     switch (spec.kind) {
       case 'car': return [1, 1]
       case 'truck': return [2, 2]
-      case 'log': return params.shortLogs ? [2, 3] : [3, 4]
+      case 'log': return params.shortLogs && !spec.longLog ? [2, 3] : [3, 4]
       case 'turtle': return [2, 3]
     }
   }
@@ -282,12 +397,40 @@ function makeLane(spec: LaneSpec, level: number, rng: Rng): Lane {
 
   const things: Thing[] = []
   let x = rng.range(0, RING)
+  const diveChance = spec.diveChance ?? 0.4
   lens.forEach((len, i) => {
-    const dives = spec.kind === 'turtle' && params.divers && rng.chance(0.4)
+    const dives = spec.kind === 'turtle' && params.divers && rng.chance(diveChance)
     things.push({ x: x % RING, len, dives, phase: rng.range(0, DIVE_CYCLE), look: rng.int(0, 5) })
     x += len + (gaps[i] ?? average)
   })
   return { row: spec.row, kind: spec.kind, dir: spec.dir, speed: spec.speed * params.speed, things }
+}
+
+/**
+ * Rotate a lane's ring uniformly so its widest gap sits over `targetX` at
+ * `atClock` seconds. Every inter-car gap is preserved identically.
+ */
+function openStartingGap(lane: Lane, targetX: number, atClock = READY_TIME): void {
+  if (lane.things.length === 0) return
+  const sorted = [...lane.things].sort((a, b) => a.x - b.x)
+  let bestMid = 0
+  let bestGap = -1
+  for (let i = 0; i < sorted.length; i++) {
+    const cur = sorted[i]
+    const next = sorted[(i + 1) % sorted.length]
+    if (!cur || !next) continue
+    const nextX = i + 1 < sorted.length ? next.x : next.x + RING
+    const gap = nextX - (cur.x + cur.len)
+    if (gap > bestGap) {
+      bestGap = gap
+      bestMid = cur.x + cur.len + gap / 2
+    }
+  }
+  const futureMid = bestMid + lane.dir * lane.speed * atClock
+  const shift = targetX - futureMid
+  for (const t of lane.things) {
+    t.x = (((t.x + shift) % RING) + RING) % RING
+  }
 }
 
 export function createState(rng: Rng): WaddleState {
@@ -301,8 +444,10 @@ export function createState(rng: Rng): WaddleState {
     trip: 0,
     queued: null,
     queuedFlap: false,
+    respawnLock: false,
     flap: 1,
     level: 1,
+    theme: 'park',
     lives: START_LIVES,
     score: 0,
     nextExtraLife: FIRST_EXTRA_LIFE,
@@ -312,14 +457,39 @@ export function createState(rng: Rng): WaddleState {
     levelBreaks: 0,
     clock: 0,
     elapsed: 0,
-    stats: { delivered: 0, biggestFamily: 0, bumps: 0, lost: 0, levelsCleared: 0, flaps: 0 },
+    stats: {
+      delivered: 0,
+      deliveries: 0,
+      biggestFamily: 0,
+      bumps: 0,
+      lost: 0,
+      breaks: 0,
+      levelsCleared: 0,
+      flaps: 0,
+      reachedNests: false,
+      lastBreak: null,
+      worstBreak: null,
+      lastBump: null,
+      bumpCounts: { car: 0, rapids: 0, divingTurtle: 0 },
+      bumpLanes: {},
+    },
   }
   setupLevel(state, rng)
   return state
 }
 
 export function setupLevel(state: WaddleState, rng: Rng): void {
-  state.lanes = LANE_SPECS.map((spec) => makeLane(spec, state.level, rng))
+  state.theme = chooseTheme(state.level, state.theme, rng)
+  state.lanes = laneSpecsFor(state.level, state.theme, rng).map((spec) => makeLane(spec, state.level, rng))
+  if (state.level === 1) {
+    const mid = Math.floor(COLS / 2) + 0.5
+    const row11 = state.lanes.find((l) => l.row === POND_ROW - 1)
+    const row10 = state.lanes.find((l) => l.row === POND_ROW - 2)
+    const row9 = state.lanes.find((l) => l.row === POND_ROW - 3)
+    if (row11) openStartingGap(row11, mid, READY_TIME)
+    if (row10) openStartingGap(row10, mid, READY_TIME + 0.3)
+    if (row9) openStartingGap(row9, mid, READY_TIME + 0.65)
+  }
   state.nests = NEST_COLS.map(() => 'waiting')
   state.line = []
   state.trip = 0
@@ -329,10 +499,10 @@ export function setupLevel(state: WaddleState, rng: Rng): void {
   state.flap = 1
   state.phase = 'ready'
   state.phaseTimer = READY_TIME
-  respawn(state)
+  respawn(state, false)
 }
 
-function respawn(state: WaddleState): void {
+function respawn(state: WaddleState, lockHeld = true): void {
   const d = state.duck
   d.x = d.fromX = Math.floor(COLS / 2)
   d.y = d.fromY = POND_ROW
@@ -341,6 +511,7 @@ function respawn(state: WaddleState): void {
   d.facing = { x: 0, y: -1 }
   state.queued = null
   state.queuedFlap = false
+  state.respawnLock = lockHeld
 }
 
 export function laneAt(state: WaddleState, row: number): Lane | undefined {
@@ -387,8 +558,9 @@ export function step(state: WaddleState, input: WaddleInput, dt: number, rng: Rn
       return events
     case 'ready':
       moveLanes(state, dt)
-      // Keep an eager first press rather than swallowing it.
+      // Keep an eager first press (hop or flap) rather than swallowing it.
       if (input.turn) state.queued = input.turn
+      if (input.flap) state.queuedFlap = true
       state.phaseTimer -= dt
       if (state.phaseTimer <= 0) state.phase = 'play'
       return events
@@ -505,6 +677,10 @@ export function flapTarget(state: WaddleState): { x: number; y: number } | null 
 
 function startMove(state: WaddleState, input: WaddleInput, events: WaddleEvents): boolean {
   const d = state.duck
+  if (state.respawnLock) {
+    if (input.dx === 0 && input.dy === 0) state.respawnLock = false
+    else if (input.turn || input.flap) state.respawnLock = false
+  }
   const wantFlap = input.flap === true || state.queuedFlap
   state.queuedFlap = false
 
@@ -522,8 +698,9 @@ function startMove(state: WaddleState, input: WaddleInput, events: WaddleEvents)
   }
 
   const fresh = input.turn ?? state.queued
-  const held: Dir | null = input.dx !== 0 ? { x: Math.sign(input.dx), y: 0 }
-    : input.dy !== 0 ? { x: 0, y: Math.sign(input.dy) } : null
+  const held: Dir | null = state.respawnLock ? null
+    : input.dx !== 0 ? { x: Math.sign(input.dx), y: 0 }
+      : input.dy !== 0 ? { x: 0, y: Math.sign(input.dy) } : null
   const dir = fresh ?? held
   state.queued = null
   if (!dir) return false
@@ -596,6 +773,7 @@ function land(state: WaddleState, events: WaddleEvents): void {
   d.fromY = d.y
 
   if (d.y === NEST_ROW) {
+    state.stats.reachedNests = true
     const nest = NEST_COLS.findIndex((c) => Math.abs(c - d.x) < 0.5)
     const col = NEST_COLS[nest]
     if (col !== undefined && state.nests[nest] === 'waiting' && state.line.length < MAX_FAMILY) {
@@ -633,6 +811,7 @@ function settleTrip(state: WaddleState, events: WaddleEvents, allowClear = true)
   state.trip = 0
   const points = POINTS.delivery * n * n * state.level
   state.stats.delivered += n
+  state.stats.deliveries += 1
   state.stats.biggestFamily = Math.max(state.stats.biggestFamily, n)
   addScore(state, points, events)
   events.delivered = { count: n, points, x: state.duck.x, y: state.duck.y }
@@ -669,12 +848,12 @@ function addScore(state: WaddleState, points: number, events: WaddleEvents): voi
 }
 
 /** Is there a log or a surfaced turtle under this x on this river row? */
-export function supportAt(state: WaddleState, row: number, x: number): boolean {
+export function supportAt(state: WaddleState, row: number, x: number, slack = SUPPORT_SLACK): boolean {
   const lane = laneAt(state, row)
   if (!lane) return false
   const centre = x + 0.5
   return lane.things.some((t) =>
-    diveStage(state, t) < 2 && overlaps(t, centre - SUPPORT_SLACK, centre + SUPPORT_SLACK))
+    diveStage(state, t) < 2 && overlaps(t, centre - slack, centre + slack))
 }
 
 /** Is a car or truck touching something this wide on this road row? */
@@ -686,17 +865,51 @@ export function trafficAt(state: WaddleState, row: number, x: number, half = DUC
 }
 
 /** What would catch this hopper right now, if anything. */
-function hazard(state: WaddleState, h: Hopper, half: number): BumpCause | null {
+function hazard(state: WaddleState, h: Hopper, half: number, isDuckling = false): BumpCause | null {
   if (h.flying) return null
   const pos = hopperPosition(h)
   const row = rowNow(h)
-  if (isRoad(row) && trafficAt(state, row, pos.x, half)) return 'car'
+  // Ducklings clear a bumper at the peak of their hop (a fixed 90 ms arc, so
+  // slower long lines don't gain extra airtime from waddling slower).
+  const hopElapsed = h.hop * h.hopTime
+  const airborneDuckling = isDuckling && h.hop < 1 && hopElapsed > 0.02 && hopElapsed < 0.11
+  if (!airborneDuckling && isRoad(row) && trafficAt(state, row, pos.x, half)) return 'car'
   // In the river only a landed hopper is judged; mid-hop it is in the air.
   if (h.hop >= 1 && isRiver(h.y)) {
     const offEdge = h.x < -0.45 || h.x > COLS - 0.55
-    if (offEdge || !supportAt(state, h.y, h.x)) return 'rapids'
+    const slack = isDuckling ? DUCKLING_SUPPORT_SLACK : SUPPORT_SLACK
+    if (offEdge || !supportAt(state, h.y, h.x, slack)) return 'rapids'
   }
   return null
+}
+
+/** Human-readable name for a lane, used in coaching and end-of-run feedback. */
+export function laneLabel(lane: Lane | undefined, row: number): string {
+  if (!lane) return isRoad(row) ? 'road' : isRiver(row) ? 'river' : 'park'
+  if (lane.kind === 'truck') return 'truck lane'
+  if (lane.kind === 'turtle') {
+    return row <= 2 ? 'upper turtle lane' : row >= 4 ? 'lower turtle lane' : 'middle turtle lane'
+  }
+  if (lane.kind === 'log') {
+    if (row === 1) return 'top river lane'
+    if (row === 5) return 'bottom river lane'
+    return 'middle river lane'
+  }
+  const roadIndex = POND_ROW - row
+  if (lane.speed >= 1.55) return 'fast road lane'
+  if (roadIndex === 1) return 'first road lane'
+  if (roadIndex === 2) return 'second road lane'
+  if (roadIndex === 3) return 'middle road lane'
+  if (roadIndex === 4) return 'fourth road lane'
+  return 'top road lane'
+}
+
+function onSubmergedTurtle(state: WaddleState, row: number, x: number): boolean {
+  const lane = laneAt(state, row)
+  if (!lane || lane.kind !== 'turtle') return false
+  const centre = x + 0.5
+  return lane.things.some((t) =>
+    diveStage(state, t) === 2 && overlaps(t, centre - SUPPORT_SLACK, centre + SUPPORT_SLACK))
 }
 
 function checkDanger(state: WaddleState, events: WaddleEvents): void {
@@ -708,12 +921,31 @@ function checkDanger(state: WaddleState, events: WaddleEvents): void {
   for (let i = 0; i < state.line.length; i++) {
     const dl = state.line[i]
     if (!dl) continue
-    const caught = hazard(state, dl, DUCKLING_HALF)
+    const caught = hazard(state, dl, DUCKLING_HALF, true)
     if (!caught) continue
     // The ones behind it panic and run home too: the line breaks where it was hit.
     // Only the break itself costs bonus, however many ran home.
+    const lineLength = state.line.length
+    const pos = hopperPosition(dl)
+    const row = rowNow(dl)
+    const divingTurtle = caught === 'rapids' && onSubmergedTurtle(state, row, pos.x)
     const fled = state.line.splice(i)
+    const info: BreakRecord = {
+      row,
+      laneLabel: laneLabel(laneAt(state, row), row),
+      cause: caught,
+      divingTurtle,
+      ducklingPos: i + 1,
+      lineLength,
+      lostCount: fled.length,
+    }
     state.levelBreaks += 1
+    state.stats.breaks += 1
+    state.stats.lastBreak = info
+    if (!state.stats.worstBreak || info.lostCount >= state.stats.worstBreak.lostCount) {
+      state.stats.worstBreak = info
+    }
+    events.breakInfo = info
     events.lost ??= []
     for (const f of fled) {
       state.nests[f.nest] = 'waiting'
@@ -726,6 +958,14 @@ function checkDanger(state: WaddleState, events: WaddleEvents): void {
 
 function bump(state: WaddleState, cause: BumpCause, events: WaddleEvents): void {
   const pos = duckPosition(state)
+  const row = rowNow(state.duck)
+  const info: BumpRecord = {
+    row,
+    laneLabel: laneLabel(laneAt(state, row), row),
+    cause,
+    divingTurtle: cause === 'rapids' && onSubmergedTurtle(state, row, pos.x),
+    lineLength: state.line.length,
+  }
   const scattered: Spot[] = state.line.map((dl) => ({ nest: dl.nest, ...hopperPosition(dl) }))
   for (const dl of state.line) state.nests[dl.nest] = 'waiting'
   state.line = []
@@ -733,9 +973,130 @@ function bump(state: WaddleState, cause: BumpCause, events: WaddleEvents): void 
   settleTrip(state, events, false)
   state.lives -= 1
   state.stats.bumps += 1
+  state.stats.lastBump = info
+  if (info.divingTurtle) state.stats.bumpCounts.divingTurtle += 1
+  else if (info.cause === 'car') state.stats.bumpCounts.car += 1
+  else state.stats.bumpCounts.rapids += 1
+  state.stats.bumpLanes[info.laneLabel] = (state.stats.bumpLanes[info.laneLabel] ?? 0) + 1
   state.phase = 'bumped'
   state.phaseTimer = state.lives <= 0 ? FINAL_BUMP_TIME : BUMP_TIME
   state.duck.hop = 1
   state.duck.flying = false
-  events.bumped = { cause, x: pos.x, y: pos.y, scattered, final: state.lives <= 0 }
+  events.bumped = { cause, x: pos.x, y: pos.y, scattered, final: state.lives <= 0, info }
+}
+
+/** Suggest a target line size for the next run based on how this run went. */
+export function recommendedLineSize(state: WaddleState): number {
+  const { delivered, biggestFamily, breaks, worstBreak } = state.stats
+  if (delivered === 0) return 2
+  if (breaks === 0) {
+    if (biggestFamily <= 1) return 2
+    if (biggestFamily === 2) return 3
+    return Math.min(4, biggestFamily + 1)
+  }
+  const brokeAt = worstBreak?.lineLength ?? biggestFamily
+  if (brokeAt >= 4) return delivered >= 5 ? 3 : 2
+  if (brokeAt === 3 && breaks >= 2) return 2
+  return Math.max(2, Math.min(3, brokeAt))
+}
+
+function ducklingSlot(b: BreakRecord): string {
+  if (b.lineLength <= 1) return 'Your duckling'
+  if (b.ducklingPos === b.lineLength) return `The tail duckling (#${b.ducklingPos} of ${b.lineLength})`
+  if (b.ducklingPos === 1) return `The front duckling (#1 of ${b.lineLength})`
+  return `Duckling #${b.ducklingPos} of ${b.lineLength}`
+}
+
+type DeathCause = 'car' | 'rapids' | 'divingTurtle'
+
+function topBumpSummary(state: WaddleState): { cause: DeathCause; lane: string; count: number } {
+  const { bumpCounts, bumpLanes, lastBump } = state.stats
+  const lastCause: DeathCause = lastBump?.divingTurtle ? 'divingTurtle'
+    : lastBump?.cause === 'rapids' ? 'rapids' : 'car'
+  const ranked: [DeathCause, number][] = [
+    ['car', bumpCounts.car],
+    ['divingTurtle', bumpCounts.divingTurtle],
+    ['rapids', bumpCounts.rapids],
+  ]
+  ranked.sort((a, b) => b[1] - a[1] || (b[0] === lastCause ? 1 : a[0] === lastCause ? -1 : 0))
+  const [cause, count] = ranked[0] ?? [lastCause, 0]
+
+  let bestLane = lastBump?.laneLabel ?? (cause === 'car' ? 'road' : 'river')
+  let bestLaneCount = -1
+  for (const [lane, n] of Object.entries(bumpLanes)) {
+    if (n > bestLaneCount || (n === bestLaneCount && lane === lastBump?.laneLabel)) {
+      bestLane = lane
+      bestLaneCount = n
+    }
+  }
+  return { cause, lane: bestLane, count }
+}
+
+/**
+ * Specific, actionable end-of-round feedback: names the most common cause of
+ * lives lost or where the line broke (which lane, which duckling), and
+ * suggests what to try next.
+ */
+export function buildSummary(state: WaddleState): string {
+  const { delivered, biggestFamily, breaks, bumps, reachedNests, worstBreak, lastBump } = state.stats
+  const target = recommendedLineSize(state)
+  const top = topBumpSummary(state)
+  const livesWord = `${bumps} ${bumps === 1 ? 'life' : 'lives'}`
+
+  if (delivered === 0) {
+    if (!reachedNests) {
+      if (top.cause === 'divingTurtle') {
+        return `Diving turtles cost ${livesWord} (most in the ${top.lane}). Hop off as soon as turtles turn orange, then grab 1 or 2 ducklings.`
+      }
+      if (top.cause === 'rapids') {
+        return `The river swept Mama off in the ${top.lane} before reaching a nest. Wait on the middle grass for a wide log, and start with a line of ${target}.`
+      }
+      return `Caught by traffic in the ${top.lane} before reaching the nests. Wait at the pond edge for a clear gap, or use FLAP to leap two lanes.`
+    }
+    if (worstBreak) {
+      const who = ducklingSlot(worstBreak)
+      if (worstBreak.divingTurtle) {
+        return `A diving turtle dropped ${who.toLowerCase()} in the ${worstBreak.laneLabel}. Hop off when turtles turn orange, and try bringing 2 home first.`
+      }
+      if (worstBreak.cause === 'car') {
+        return `${who} was caught in the ${worstBreak.laneLabel}. Wait on the middle grass for a wider gap, and try bringing 2 home first.`
+      }
+      return `${who} slipped in the ${worstBreak.laneLabel}. Wait for aligned river logs before stepping off, and try a line of 2 first.`
+    }
+    const lead = lastBump && lastBump.lineLength > 0 ? ` leading ${lastBump.lineLength}` : ''
+    return `Mama lost ${livesWord} (most in the ${top.lane}${lead}). Pause on the middle grass to read the gap, and try a line of ${target} first.`
+  }
+
+  if (breaks > 0 && worstBreak) {
+    const who = ducklingSlot(worstBreak)
+    if (worstBreak.divingTurtle) {
+      return `A diving turtle caught ${who.toLowerCase()} in the ${worstBreak.laneLabel}. Hop off when turtles turn orange, and try lines of ${target}.`
+    }
+    if (worstBreak.cause === 'car') {
+      return `${who} was caught in the ${worstBreak.laneLabel}. Wait on the middle grass for a wider gap, and try lines of ${target}.`
+    }
+    return `${who} slipped in the ${worstBreak.laneLabel}. Line up two river logs before stepping off, and try lines of ${target}.`
+  }
+
+  const hazardPhrase = top.cause === 'divingTurtle'
+    ? `diving turtles in the ${top.lane}`
+    : top.cause === 'rapids'
+      ? `the rapids in the ${top.lane}`
+      : `traffic in the ${top.lane}`
+  const hazardTip = top.cause === 'divingTurtle'
+    ? 'hop off as soon as turtles turn orange'
+    : top.cause === 'rapids'
+      ? 'wait for aligned logs before stepping off'
+      : 'save FLAP to leap past tight cars'
+
+  if (biggestFamily <= 1) {
+    const lossNote = bumps > 0 ? `, losing ${livesWord} mostly to ${hazardPhrase}` : ''
+    return `${delivered} home with zero line breaks${lossNote}. Next run, ${hazardTip} and try leading ${target} ducklings together for ×${target * target} points.`
+  }
+  if (biggestFamily === 2) {
+    const lossNote = bumps > 0 ? ` (${livesWord} lost, mostly to ${hazardPhrase})` : ''
+    return `${delivered} home in pairs with zero breaks${lossNote}. Try a line of ${target} next for ×${target * target} points, and ${hazardTip}.`
+  }
+  const lossNote = bumps > 0 ? `, losing ${livesWord} mostly to ${hazardPhrase}` : ''
+  return `${delivered} home in lines up to ${biggestFamily} with zero breaks${lossNote}. Next time ${hazardTip}, or push for a line of ${target} when lanes align.`
 }

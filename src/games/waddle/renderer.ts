@@ -1,12 +1,12 @@
 import {
   COLS, NEST_COLS, NEST_ROW, POND_ROW, ROWS, RING,
   diveStage, duckPosition, flapTarget, hopperPosition, isRoad,
-  type Hopper, type Lane, type WaddleState,
+  type Hopper, type Lane, type LevelTheme, type WaddleState,
 } from './simulation.ts'
 import type { Juice } from '../../lib/juice.ts'
 import { clamp } from '../../lib/math.ts'
 import * as P from './art/palette.ts'
-import { drawFrame, drawWater, paintScenery, paintVeil, type Layout } from './art/scenery.ts'
+import { drawFrame, drawWater, paintScenery, paintVeil, themeBackdropBottom, type Layout } from './art/scenery.ts'
 import { bubble, drawCar, drawLog, drawTruck, drawTurtles, ink } from './art/traffic.ts'
 import { drawDuckling, drawHeart, drawMama, drawNest, type Facing, type MamaMood } from './art/family.ts'
 import {
@@ -68,6 +68,8 @@ export interface View {
   holdCharge: number
   /** Seconds of pond celebration left after a delivery. */
   cheer: number
+  /** Brief coaching tip shown below the board after a line break or early road bump. */
+  coach?: { text: string; timer: number }
   scenery?: HTMLCanvasElement
   veil?: HTMLCanvasElement
   sceneryKey: string
@@ -80,8 +82,12 @@ export function createView(touch = false): View {
   }
 }
 
-export function addPopup(view: View, x: number, y: number, text: string, colour: string, size = 1): void {
-  view.popups.push({ x, y, text, colour, size, age: 0, life: 1.1 + size * 0.25 })
+export function addPopup(view: View, x: number, y: number, text: string, colour: string, size = 1, drift?: number): void {
+  view.popups.push({ x, y, text, colour, size, age: 0, life: 1.1 + size * 0.25, drift })
+}
+
+export function showCoach(view: View, text: string, duration = 3.8): void {
+  view.coach = { text, timer: duration }
 }
 
 export function showBanner(view: View, title: string, sub: string, colour: string, life = 1.6): void {
@@ -100,6 +106,10 @@ export function updateView(view: View, state: WaddleState, dt: number): void {
   view.time += dt
   view.joy = Math.max(0, view.joy - dt)
   view.cheer = Math.max(0, view.cheer - dt)
+  if (view.coach) {
+    view.coach.timer -= dt
+    if (view.coach.timer <= 0) view.coach = undefined
+  }
   for (const p of view.popups) p.age += dt
   view.popups = view.popups.filter((p) => p.age < p.life)
   if (view.banner) {
@@ -139,10 +149,10 @@ export function render(
   const sy = juice.shakeY
 
   if (sx !== 0 || sy !== 0) {
-    ctx.fillStyle = P.BACKDROP_BOTTOM
+    ctx.fillStyle = themeBackdropBottom(state.theme)
     ctx.fillRect(0, 0, width, height)
   }
-  cacheScenery(view, layout, width, height)
+  cacheScenery(view, layout, width, height, state.level, state.theme)
   if (view.scenery) ctx.drawImage(view.scenery, sx, sy, width, height)
 
   ctx.save()
@@ -173,7 +183,7 @@ export function render(
   ctx.translate(ox + sx, oy + sy)
   drawFrame(ctx, layout)
   drawParticles(ctx, view.particles, T)
-  drawPopups(ctx, view.popups, T, w)
+  drawPopups(ctx, view.popups, T, w, h)
   ctx.restore()
 
   drawStrip(ctx, state, view, layout)
@@ -188,7 +198,7 @@ export function render(
  * this is only a suggestion. Kept clear of the FLAP button on the right.
  */
 function drawSwipePad(ctx: CanvasRenderingContext2D, state: WaddleState, view: View, layout: Layout, width: number, height: number): void {
-  const top = layout.oy + layout.h + (hintShowing(state) ? 76 : 40)
+  const top = layout.oy + layout.h + (hintShowing(state, view) ? 76 : 40)
   const bottom = height - 16
   const left = 14
   const right = width - 150
@@ -248,10 +258,10 @@ function drawVeil(ctx: CanvasRenderingContext2D, view: View, layout: Layout, sx:
   }
 }
 
-/** Static scenery and the edge veil, repainted only when the canvas size changes. */
-function cacheScenery(view: View, layout: Layout, width: number, height: number): void {
-  const dpr = typeof window === 'undefined' ? 1 : Math.min(window.devicePixelRatio || 1, 2)
-  const key = `${width}x${height}@${dpr}:${layout.tile.toFixed(2)}`
+/** Static scenery and the edge veil, repainted only when the canvas size, level, or theme changes. */
+function cacheScenery(view: View, layout: Layout, width: number, height: number, level = 1, theme: LevelTheme = 'park'): void {
+  const dpr = typeof window === 'undefined' ? 1 : Math.min(window.devicePixelRatio || 1, 3)
+  const key = `${width}x${height}@${dpr}:${layout.tile.toFixed(2)}:L${level}:${theme}`
   if (view.scenery && view.veil && view.sceneryKey === key) return
   view.sceneryKey = key
   const paint = (canvas: HTMLCanvasElement, fn: (c: CanvasRenderingContext2D) => void) => {
@@ -264,8 +274,8 @@ function cacheScenery(view: View, layout: Layout, width: number, height: number)
   }
   view.scenery ??= document.createElement('canvas')
   view.veil ??= document.createElement('canvas')
-  paint(view.scenery, (c) => paintScenery(c, layout, width, height))
-  paint(view.veil, (c) => paintVeil(c, layout, width, height))
+  paint(view.scenery, (c) => paintScenery(c, layout, width, height, level, theme))
+  paint(view.veil, (c) => paintVeil(c, layout, width, height, theme))
 }
 
 /* ------------------------------------------------------------------ lanes */
@@ -508,17 +518,20 @@ function drawFlapPreview(ctx: CanvasRenderingContext2D, state: WaddleState, view
  */
 function drawStrip(ctx: CanvasRenderingContext2D, state: WaddleState, view: View, layout: Layout): void {
   const { ox, oy, w, h, tile: T, side, ext } = layout
-  const s = side ? 11 : clamp(T * 0.3, 8, 13)
-  const r = s * 0.62
+  const livesCount = Math.max(0, state.lives)
+  const baseS = side ? 11 : clamp(T * 0.3, 8, 13)
+  const s = !side && livesCount > 3 ? baseS * 0.82 : baseS
+  const lifeStep = !side && livesCount > 3 ? s * 2.15 : s * 2.6
+  const r = baseS * 0.62
   const flank = ext * T + 18
   const lifeAt = (i: number): [number, number] => side
     ? [ox - flank - s * 1.6, oy + h - s - 4 - i * s * 2.4]
-    : [ox + s + 4 + i * s * 2.6, oy + h + 16]
+    : [ox + s + 4 + i * lifeStep, oy + h + 16]
   const nestAt = (i: number): [number, number] => side
     ? [ox + w + flank + r, oy + h - r - 6 - (NEST_COLS.length - 1 - i) * r * 3]
     : [ox + w - r * 1.5 - (NEST_COLS.length - 1 - i) * r * 3.1, oy + h + 16]
 
-  for (let i = 0; i < Math.max(0, state.lives); i++) {
+  for (let i = 0; i < livesCount; i++) {
     const [x, y] = lifeAt(i)
     ctx.beginPath()
     ctx.arc(x, y, s, 0, Math.PI * 2)
@@ -556,41 +569,52 @@ function drawStrip(ctx: CanvasRenderingContext2D, state: WaddleState, view: View
     ctx.lineJoin = 'round'
     const text = `LINE OF ${family}  ×${family * family}`
     const fy = nestAt(0)[1]
-    const x = side ? ox + w + flank : ox + w / 2
+    const leftBound = livesCount > 0 ? lifeAt(livesCount - 1)[0] + s * 1.9 : ox + 8
+    const rightBound = nestAt(0)[0] - r * 1.6
+    const maxW = side ? undefined : Math.max(60, rightBound - leftBound - 8)
+    const x = side ? ox + w + flank : (leftBound + rightBound) / 2
     const y = side ? fy - r * 3 : oy + h + 17
     ctx.textAlign = side ? 'left' : 'center'
     ctx.lineWidth = 4
     ctx.strokeStyle = P.INK
-    ctx.strokeText(text, x, y)
+    if (maxW !== undefined) ctx.strokeText(text, x, y, maxW)
+    else ctx.strokeText(text, x, y)
     ctx.fillStyle = family >= 3 ? P.GOLD : '#ffffff'
-    ctx.fillText(text, x, y)
+    if (maxW !== undefined) ctx.fillText(text, x, y, maxW)
+    else ctx.fillText(text, x, y)
     ctx.restore()
   }
 }
 
-function hintShowing(state: WaddleState): boolean {
-  return state.level === 1 && state.stats.delivered === 0 && state.phase === 'play'
+function hintShowing(state: WaddleState, view: View): boolean {
+  return (state.phase === 'play' && view.coach !== undefined)
+    || (state.level === 1 && state.stats.delivered === 0 && state.phase === 'play')
 }
 
 /**
- * Level 1 teaches itself with a short hint until the first family gets home.
+ * Level 1 teaches itself with a short hint until the first family gets home,
+ * and a brief coaching prompt appears after a line break or early road bump.
  * On touch it stays left of the FLAP button, breaking onto two lines at the
  * "·"; on a landscape screen it sits on the board's left flank.
  */
 function drawHint(ctx: CanvasRenderingContext2D, state: WaddleState, view: View, layout: Layout, width: number): void {
-  if (!hintShowing(state)) return
+  if (!hintShowing(state, view)) return
   const waiting = state.nests.some((s) => s === 'waiting')
-  const text = state.line.length === 0 && state.trip === 0
-    ? (view.touch ? 'SWIPE OR TAP TO HOP · FETCH A DUCKLING' : 'ARROWS HOP · FETCH A DUCKLING')
-    : state.duck.y === NEST_ROW && waiting
-      ? 'MORE DUCKLINGS PAY MORE · BUT THE LINE GROWS'
-      : 'LEAD THE LINE HOME · TO THE POND'
+  const coaching = view.coach !== undefined
+  const text = view.coach?.text ?? (
+    state.line.length === 0 && state.trip === 0
+      ? (view.touch ? 'SWIPE OR TAP TO HOP · FETCH A DUCKLING' : 'ARROWS OR CLICK TO HOP · FETCH A DUCKLING')
+      : state.duck.y === NEST_ROW && waiting
+        ? 'MORE DUCKLINGS PAY MORE · BUT THE LINE GROWS'
+        : 'LEAD THE LINE HOME · TO THE POND'
+  )
   const size = Math.round(clamp(layout.tile * 0.3, 11, 14))
   ctx.save()
   ctx.textBaseline = 'middle'
   ctx.font = `700 ${size}px ${P.FONT}`
-  ctx.globalAlpha = 0.75 + Math.sin(view.time * 4) * 0.2
-  ctx.fillStyle = '#ffffff'
+  const fade = view.coach && view.coach.timer < 0.6 ? view.coach.timer / 0.6 : 1
+  ctx.globalAlpha = (coaching ? 0.92 : 0.75 + Math.sin(view.time * 4) * 0.2) * fade
+  ctx.fillStyle = coaching ? P.GOLD : '#ffffff'
 
   const left = 12
   let right = width - 12

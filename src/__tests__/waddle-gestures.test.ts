@@ -4,30 +4,32 @@ import { SWIPE_HOLD_REPEAT, createGestures, type GestureTarget } from '../games/
 const TILE = 42
 const FACING = { x: 0, y: -1 }
 
-/** A fake canvas and clock: feed it a finger's path and count the hops it asks for. */
-function rig() {
+/** A fake canvas and clock: feed it a finger's or mouse's path and count the hops it asks for. */
+function rig(opts?: { throwCapture?: boolean; mama?: { x: number; y: number } }) {
   const listeners = new Map<string, (e: PointerEvent) => void>()
   const target: GestureTarget = {
     addEventListener: (type, fn) => listeners.set(type, fn),
     removeEventListener: (type) => listeners.delete(type),
+    setPointerCapture: opts?.throwCapture ? () => { throw new Error('InvalidStateError') } : undefined,
+    getBoundingClientRect: () => ({ left: 0, top: 0 }),
   }
   let t = 0
-  const gestures = createGestures(target, () => TILE, () => t)
+  const gestures = createGestures(target, () => TILE, () => t, opts?.mama ? () => opts.mama! : undefined)
   const hops: string[] = []
-  const fire = (type: string, x: number, y: number, pointerType = 'touch') =>
-    listeners.get(type)?.({ pointerId: 1, pointerType, clientX: x, clientY: y } as PointerEvent)
+  const fire = (type: string, x: number, y: number, pointerType = 'touch', button = 0) =>
+    listeners.get(type)?.({ pointerId: 1, pointerType, button, clientX: x, clientY: y } as PointerEvent)
   const collect = () => {
     const d = gestures.take(FACING)
     if (d) hops.push(`${d.x},${d.y}`)
   }
   /** Drag through `points`, `stepMs` apart, collecting hops as a game loop would. */
-  const drag = (points: [number, number][], stepMs = 10, holdMs = 0) => {
+  const drag = (points: [number, number][], stepMs = 10, holdMs = 0, pointerType = 'touch') => {
     const [first, ...rest] = points
     if (!first) return
-    fire('pointerdown', first[0], first[1])
+    fire('pointerdown', first[0], first[1], pointerType)
     for (const [x, y] of rest) {
       t += stepMs / 1000
-      fire('pointermove', x, y)
+      fire('pointermove', x, y, pointerType)
       collect()
     }
     for (let held = 0; held < holdMs; held += 16) {
@@ -36,7 +38,7 @@ function rig() {
       if (h) hops.push(`held ${h.x},${h.y}`)
     }
     const last = rest[rest.length - 1] ?? first
-    fire('pointerup', last[0], last[1])
+    fire('pointerup', last[0], last[1], pointerType)
     collect()
   }
   return { gestures, hops, drag, fire, advance: (s: number) => { t += s } }
@@ -104,14 +106,34 @@ describe('WADDLE gestures', () => {
     expect(press.gestures.take(FACING)).toBeNull()
   })
 
-  it('a quick tap hops the way Mama faces; mouse clicks do nothing', () => {
+  it('a quick tap hops the way Mama faces; a throwing setPointerCapture never breaks swipes', () => {
     const tap = rig()
     tap.drag([[150, 700]])
     expect(tap.hops).toEqual(['0,-1'])
-    const mouse = rig()
-    mouse.fire('pointerdown', 150, 700, 'mouse')
-    mouse.fire('pointermove', 150, 600, 'mouse')
-    mouse.fire('pointerup', 150, 600, 'mouse')
-    expect(mouse.gestures.take(FACING)).toBeNull()
+
+    const guarded = rig({ throwCapture: true })
+    guarded.drag(line(150, 700, 0, -60))
+    expect(guarded.hops).toEqual(['0,-1'])
+  })
+
+  it('desktop mouse clicks hop toward the click, drags swipe-hop, and clicking Mama or right-click flaps', () => {
+    const mouse = rig({ mama: { x: 200, y: 400 } })
+    // Click right of Mama -> hop right
+    mouse.drag([[310, 405]], 10, 0, 'mouse')
+    // Click above Mama -> hop up
+    mouse.drag([[205, 300]], 10, 0, 'mouse')
+    // Drag left -> hop left
+    mouse.drag(line(200, 400, -70, 0), 10, 0, 'mouse')
+    expect(mouse.hops).toEqual(['1,0', '0,-1', '-1,0'])
+    expect(mouse.gestures.takeFlap()).toBe(false)
+
+    // Click right on Mama -> flap
+    mouse.drag([[204, 398]], 10, 0, 'mouse')
+    expect(mouse.gestures.takeFlap()).toBe(true)
+    expect(mouse.gestures.takeFlap()).toBe(false)
+
+    // Right-click -> flap
+    mouse.fire('pointerdown', 120, 200, 'mouse', 2)
+    expect(mouse.gestures.takeFlap()).toBe(true)
   })
 })
