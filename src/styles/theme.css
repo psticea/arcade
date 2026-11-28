@@ -300,10 +300,13 @@ body,
 }
 
 .hud-value {
-  font-family: var(--font-display);
+  /* Orbitron's slashed zero reads as an icon at HUD size — a score of 0 looked
+     like a "no entry" sign — so numbers use the body face's tabular digits. */
+  font-family: var(--font-body);
   font-size: 20px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
   color: var(--text);
 }
 

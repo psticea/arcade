@@ -73,3 +73,23 @@ export function submitScore(
   writeTable(storage, table)
   return entries
 }
+
+const INITIALS_KEY = 'arcade.initials.v1'
+
+/** The initials last entered, so a returning player confirms with one tap. */
+export function getLastInitials(storage: Storage): string {
+  try {
+    const value = storage.getItem(INITIALS_KEY) ?? ''
+    return /^[A-Z0-9 ]{1,3}$/.test(value) ? value : ''
+  } catch {
+    return ''
+  }
+}
+
+export function setLastInitials(storage: Storage, initials: string): void {
+  try {
+    storage.setItem(INITIALS_KEY, initials)
+  } catch {
+    // Storage disabled: the player just types them again next time.
+  }
+}

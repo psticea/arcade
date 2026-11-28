@@ -6,7 +6,7 @@ import { InitialsEntry } from './InitialsEntry.tsx'
 import { TouchControls } from './TouchControls.tsx'
 import { GameBriefing } from './GameBriefing.tsx'
 import { isTouchDevice, pressEscape } from './touch.ts'
-import { getScores, qualifies, submitScore, type ScoreEntry } from './scores.ts'
+import { getLastInitials, getScores, qualifies, setLastInitials, submitScore, type ScoreEntry } from './scores.ts'
 import { dailySeed } from '../lib/prng.ts'
 
 interface Props {
@@ -150,6 +150,7 @@ export function GameHost({ game, modeId, onExit }: Props) {
   }, [phase, restart, onExit])
 
   const handleInitials = useCallback((initials: string) => {
+    setLastInitials(window.localStorage, initials)
     if (result) {
       const entries = submitScore(window.localStorage, game.id, modeId, {
         initials,
@@ -223,7 +224,12 @@ export function GameHost({ game, modeId, onExit }: Props) {
       )}
 
       {phase === 'initials' && result && (
-        <InitialsEntry score={result.score} onSubmit={handleInitials} touch={touch} />
+        <InitialsEntry
+          score={result.score}
+          onSubmit={handleInitials}
+          touch={touch}
+          initial={getLastInitials(window.localStorage)}
+        />
       )}
 
       {phase === 'gameover' && result && (
