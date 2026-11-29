@@ -33,10 +33,7 @@ export function deathSummary(state: CleaveState): string {
   const closeLaunches = qixDeaths.filter((d) => d.launchDist <= 10).length
   const longNoSurge = qixDeaths.filter((d) => d.trailLen >= 18 && !d.surged).length
   const cleared = state.stats.levelsCleared
-  const bestCut = state.stats.bestCut.toFixed(1)
-  const bestChain = state.stats.bestStreak >= 2
-    ? `×${streakMultiplier(state.stats.bestStreak).toFixed(2).replace(/0$/, '')}`
-    : '×1'
+  const repeated = closeLaunches >= 2 || longNoSurge >= 2 || selfDeaths.length >= 2 || crabDeaths.length >= 2
 
   let diagnosis: string
   if (closeLaunches >= 2 || (qixDeaths.length > 0 && closeLaunches === qixDeaths.length && state.lastDeathCause === 'qix')) {
@@ -45,26 +42,26 @@ export function deathSummary(state: CleaveState): string {
     diagnosis = `${longNoSurge} of ${totalDeaths} line${totalDeaths === 1 ? '' : 's'} ${longNoSurge === 1 ? 'was' : 'were'} snipped on long sweeps without SURGE — hold SURGE when the jelly locks on.`
   } else if (state.lastDeathCause === 'self' || selfDeaths.length >= 2) {
     diagnosis = selfDeaths.length > 1
-      ? `Crossed your own line ${selfDeaths.length} of ${totalDeaths} times — watch the red × ahead of your bow and turn early.`
-      : 'Crossed your own line — watch the red × ahead of your bow and leave space to turn.'
+      ? `Crossed your own line ${selfDeaths.length} of ${totalDeaths} times — watch the red × ahead and turn early.`
+      : 'Crossed your own line — watch the red × ahead of your bow and turn early.'
   } else if (state.lastDeathCause === 'sparx' || crabDeaths.length >= 2) {
     diagnosis = crabDeaths.length > 1
-      ? `Reef crabs pinched you on shore ${crabDeaths.length} of ${totalDeaths} times — they wait where you launched, so land elsewhere.`
-      : 'A reef crab pinched you on shore — crabs wait where you left, so come back on another coast.'
+      ? `Reef crabs pinched you ${crabDeaths.length} of ${totalDeaths} times — they wait where you launched, so land elsewhere.`
+      : 'A reef crab pinched you — crabs wait where you left, so come back on another coast.'
   } else {
-    diagnosis = `A jellyfish snipped your line on reef ${state.level} — use coral headlands as anchors for faster cuts.`
+    diagnosis = 'A jellyfish snipped your line — use coral headlands as anchors for faster cuts.'
   }
 
-  if (cleared === 0) return diagnosis
-
-  // Scaffold upward as the player clears reefs.
+  // The end card shows reefs, best cut and chain, so this is one tip only: a
+  // repeated mistake comes first; otherwise a cleared run gets its next goal.
+  if (repeated || cleared === 0) return diagnosis
   if (cleared >= 2 && state.stats.trapped === 0) {
-    return `Cleared ${cleared} reefs (${bestCut}% best cut, ${bestChain} chain). ${diagnosis} Next goal: corner a sweating jellyfish for +15,000.`
+    return 'Next goal: corner a sweating jellyfish for +15,000.'
   }
   if (state.stats.bigCuts === 0 && state.stats.bestCut < 12) {
-    return `Cleared ${cleared} reef${cleared === 1 ? '' : 's'} with steady small cuts (best ${bestCut}%). Push into 12–20% clean boxes to unlock ×2+ chains.`
+    return 'Push into 12–20% clean boxes to unlock ×2+ chains.'
   }
-  return `Cleared ${cleared} reef${cleared === 1 ? '' : 's'} (${bestCut}% best cut, ${bestChain} chain). ${diagnosis}`
+  return diagnosis
 }
 
 const cleave: GameModule = {

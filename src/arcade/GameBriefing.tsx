@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef } from 'react'
+import { Fragment, useEffect, useMemo, useRef, type ReactNode } from 'react'
 import type { GameDefinition } from '../lib/types.ts'
 import { getAudio, SFX } from '../lib/audio.ts'
 import { isTouchDevice } from './touch.ts'
@@ -93,14 +93,7 @@ export function GameBriefing({ game, modeId, startLabel, onStart, onBack }: Prop
             <p className="briefing-watch">{brief.watchOut}</p>
           </section>
 
-          {brief.tip && (
-            <p className="briefing-tip">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z" />
-              </svg>
-              <span>{brief.tip}</span>
-            </p>
-          )}
+          {brief.tip && <Tip>{brief.tip}</Tip>}
 
           <div className="briefing-actions">
             <button ref={startRef} type="button" className="briefing-start" onClick={onStart}>
@@ -124,6 +117,18 @@ export function GameBriefing({ game, modeId, startLabel, onStart, onBack }: Prop
         </div>
       </div>
     </div>
+  )
+}
+
+/** The accent tip block with a bulb, shared by the briefing and the end card. */
+export function Tip({ children }: { children: ReactNode }) {
+  return (
+    <p className="briefing-tip">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z" />
+      </svg>
+      <span>{children}</span>
+    </p>
   )
 }
 

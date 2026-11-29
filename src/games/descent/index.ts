@@ -49,39 +49,39 @@ export function summaryFor(state: DescentState): string {
 
   if (state.phase === 'stranded' || state.endedDry) {
     if (trailingChasms >= 2) {
-      return `Ran dry after ${trailingChasms} chasms in a row — stop at a 3-pip depot or ×3 outpost to refuel before diving again.`
+      return `Ran dry after ${trailingChasms} chasms in a row — refuel at a 3-pip depot or ×3 outpost first.`
     }
     if (state.dryDepotsVisited > 0) {
-      return 'Tanks ran dry after visiting a low-supply depot — check the fuel pips on each cavern and take ×3 when the depot is dry.'
+      return 'Ran dry after a low-supply depot — when its fuel pips are low, take ×3 instead.'
     }
     if (state.landings >= 2 && history.every((m) => m === 1)) {
-      return `Ran out after ${state.landings} depots — back-to-back depots yield less fuel; try ×3 or ×8 while the tank is full.`
+      return `Ran out after ${state.landings} depots in a row — try ×3 or ×8 while the tank is full.`
     }
     if (state.landings === 0) {
-      return 'Tanks ran dry before touchdown. Pulse THRUST in short bursts and steer toward the glowing ×1 deck.'
+      return 'Ran dry before touchdown. Pulse THRUST in short bursts toward the glowing ×1 deck.'
     }
     if (state.phase === 'stranded') {
-      return 'Stranded dry on bare rock — watch the fuel pips and refuel at a 3-pip pad or ride ×3 before running low.'
+      return 'Stranded on bare rock — refuel at a 3-pip pad before running low.'
     }
-    return `Tanks ran dry on cavern ${state.cavern + 1} — refuel at a 3-pip depot or boosted ×3 outpost before pushing deeper.`
+    return 'Ran dry — refuel at a 3-pip depot or ×3 outpost before diving deeper.'
   }
 
   switch (state.crash) {
     case 'roof':
-      return 'Struck the roof too fast. Ease off HARD BURN near stalactites — normal THRUST never climbs fast enough to break the hull.'
+      return 'Hit the roof too fast. Ease off HARD BURN near stalactites.'
     case 'tilted':
-      return 'Touched the pad leaning too far. Let go of steer a beat before touchdown so the gyro levels your legs.'
+      return 'Landed leaning too far. Let go of steer a beat before touchdown.'
     default: {
       const mult = state.lastLanding?.padMultiplier ?? 0
       if (mult >= 8) {
-        return 'Came down in the ×8 chasm too fast. Brake above the spires before dropping into the shaft.'
+        return 'Too fast into the ×8 chasm. Brake above the spires before dropping in.'
       }
       if (mult > 0) {
-        return `Came down on the ×${mult} pad too fast. Pulse THRUST earlier until the velocity arrow turns dotted green.`
+        return `Too fast onto the ×${mult} pad. Pulse THRUST until the velocity arrow turns dotted green.`
       }
       return state.landings === 0
-        ? 'Hit bare rock too fast. Steer gently over the glowing ×1 pad and tap THRUST to soften your drop.'
-        : 'Hit rock too fast. Hold SURVEY (↓) to pause time and pick a clear approach to your pad.'
+        ? 'Hit bare rock too fast. Tap THRUST to soften the drop onto the glowing ×1 pad.'
+        : 'Hit rock too fast. Hold SURVEY (↓) to stop time and plan your approach.'
     }
   }
 }

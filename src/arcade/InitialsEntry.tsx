@@ -1,4 +1,4 @@
-import { useReducer, useRef } from 'react'
+import { Fragment, useReducer, useRef } from 'react'
 import { useMenuKeys } from './useMenuKeys.ts'
 import { getAudio, SFX } from '../lib/audio.ts'
 import { formatScore } from '../lib/math.ts'
@@ -81,13 +81,18 @@ export function InitialsEntry({ score, onSubmit, touch, initial, armed = true }:
 
   return (
     <div className="overlay" data-settling={armed ? undefined : 'true'}>
-      <div className="overlay-card">
-        <p className="overlay-kicker">NEW HIGH SCORE</p>
-        <p className="overlay-title is-score">{formatScore(score)}</p>
-        <div className="initials">
+      <div className="overlay-card is-initials">
+        <h2 className="overlay-title">New high score</h2>
+        <p className="overlay-score">{formatScore(score)}</p>
+        <div className="initials" role="group" aria-label="Your initials">
           {lettersRef.current.map((letterIndex, i) => {
             const character = ALPHABET[letterIndex] ?? 'A'
             const active = i === positionRef.current
+            const slot = (
+              <span className={`initial${active ? ' is-active' : ''}`}>
+                {character === ' ' ? '_' : character}
+              </span>
+            )
             return touch ? (
               <div key={i} className="initial-column">
                 <button
@@ -96,9 +101,7 @@ export function InitialsEntry({ score, onSubmit, touch, initial, armed = true }:
                   onClick={() => { cycle(i, -1); getAudio().play(SFX.move()) }}
                   aria-label={`Previous letter for position ${i + 1}`}
                 >▲</button>
-                <span className={`initial${active ? ' is-active' : ''}`}>
-                  {character === ' ' ? '_' : character}
-                </span>
+                {slot}
                 <button
                   type="button"
                   className="initial-step"
@@ -107,17 +110,19 @@ export function InitialsEntry({ score, onSubmit, touch, initial, armed = true }:
                 >▼</button>
               </div>
             ) : (
-              <span key={i} className={`initial${active ? ' is-active' : ''}`}>
-                {character === ' ' ? '_' : character}
-              </span>
+              <Fragment key={i}>{slot}</Fragment>
             )
           })}
         </div>
         {/* Clickable on every device: a mouse-only desktop player has no other way out. */}
-        <button type="button" className="overlay-button is-primary" onClick={commit}>
+        <button type="button" className="briefing-start" onClick={commit}>
           CONFIRM
         </button>
-        {!touch && <p className="overlay-hint">↑↓ letter · ←→ position · SPACE confirm</p>}
+        {!touch && (
+          <p className="briefing-hint" aria-hidden="true">
+            <kbd className="is-glyph">↑</kbd><kbd className="is-glyph">↓</kbd> letter <kbd>SPACE</kbd> next
+          </p>
+        )}
       </div>
     </div>
   )

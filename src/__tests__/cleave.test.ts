@@ -468,8 +468,7 @@ describe('CLEAVE end-card coaching', () => {
     advanced.lastDeathCause = 'sparx'
     advanced.deathLog = [{ cause: 'sparx', launchDist: Infinity, trailLen: 0, surged: false, level: 3 }]
     const text = deathSummary(advanced)
-    expect(text).toContain('Cleared 2 reefs')
-    expect(text).toContain('corner a sweating jellyfish')
+    expect(text).toBe('Next goal: corner a sweating jellyfish for +15,000.')
   })
 })
 

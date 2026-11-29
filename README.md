@@ -95,9 +95,9 @@ turns or fewer earn a +20% bonus and chain a streak multiplier up to ×2.75
 (reset on death). Pearls pay when you claim their water, close-call escapes pay
 a bonus, and cornering a jellyfish into a small pocket (it sweats in panic)
 captures it — capture the last one and the whole lagoon fills. A brief card
-between reefs reports your best cut and chain, and the end card diagnoses your
-actual run (close launches, long unsurg'd sweeps, self-crosses, or shore crabs)
-while scaffolding your next goal. SURGE (hold SPACE or the bottom-right thumb
+between reefs reports your best cut and chain, and the end card gives one tip:
+your most repeated mistake (close launches, long unsurg'd sweeps, self-crosses,
+or shore crabs) or, once you are clearing reefs, your next goal. SURGE (hold SPACE or the bottom-right thumb
 button) boosts speed by 70% to beat a chasing jellyfish back to shore.
 
 From reef 2, snappy reef crabs patrol the shore and boardwalks and wait where

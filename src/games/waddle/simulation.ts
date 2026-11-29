@@ -1038,7 +1038,7 @@ function topBumpSummary(state: WaddleState): { cause: DeathCause; lane: string; 
  * suggests what to try next.
  */
 export function buildSummary(state: WaddleState): string {
-  const { delivered, biggestFamily, breaks, bumps, reachedNests, worstBreak, lastBump } = state.stats
+  const { delivered, biggestFamily, breaks, bumps, reachedNests, worstBreak } = state.stats
   const target = recommendedLineSize(state)
   const top = topBumpSummary(state)
   const livesWord = `${bumps} ${bumps === 1 ? 'life' : 'lives'}`
@@ -1046,36 +1046,35 @@ export function buildSummary(state: WaddleState): string {
   if (delivered === 0) {
     if (!reachedNests) {
       if (top.cause === 'divingTurtle') {
-        return `Diving turtles cost ${livesWord} (most in the ${top.lane}). Hop off as soon as turtles turn orange, then grab 1 or 2 ducklings.`
+        return `Diving turtles cost ${livesWord}. Hop off as soon as they turn orange.`
       }
       if (top.cause === 'rapids') {
-        return `The river swept Mama off in the ${top.lane} before reaching a nest. Wait on the middle grass for a wide log, and start with a line of ${target}.`
+        return `The river swept Mama off in the ${top.lane}. Wait on the grass for a wide log.`
       }
-      return `Caught by traffic in the ${top.lane} before reaching the nests. Wait at the pond edge for a clear gap, or use FLAP to leap two lanes.`
+      return `Caught by traffic in the ${top.lane}. Wait for a clear gap, or FLAP over two lanes.`
     }
     if (worstBreak) {
       const who = ducklingSlot(worstBreak)
       if (worstBreak.divingTurtle) {
-        return `A diving turtle dropped ${who.toLowerCase()} in the ${worstBreak.laneLabel}. Hop off when turtles turn orange, and try bringing 2 home first.`
+        return `A diving turtle dropped ${who.toLowerCase()} in the ${worstBreak.laneLabel}. Hop off when turtles turn orange.`
       }
       if (worstBreak.cause === 'car') {
-        return `${who} was caught in the ${worstBreak.laneLabel}. Wait on the middle grass for a wider gap, and try bringing 2 home first.`
+        return `${who} was caught in the ${worstBreak.laneLabel}. Wait on the grass for a gap; bring 2 home first.`
       }
-      return `${who} slipped in the ${worstBreak.laneLabel}. Wait for aligned river logs before stepping off, and try a line of 2 first.`
+      return `${who} slipped in the ${worstBreak.laneLabel}. Wait for aligned logs before stepping off.`
     }
-    const lead = lastBump && lastBump.lineLength > 0 ? ` leading ${lastBump.lineLength}` : ''
-    return `Mama lost ${livesWord} (most in the ${top.lane}${lead}). Pause on the middle grass to read the gap, and try a line of ${target} first.`
+    return `Mama lost ${livesWord} in the ${top.lane}. Read the gap from the grass; try a line of ${target}.`
   }
 
   if (breaks > 0 && worstBreak) {
     const who = ducklingSlot(worstBreak)
     if (worstBreak.divingTurtle) {
-      return `A diving turtle caught ${who.toLowerCase()} in the ${worstBreak.laneLabel}. Hop off when turtles turn orange, and try lines of ${target}.`
+      return `A diving turtle caught ${who.toLowerCase()} in the ${worstBreak.laneLabel}. Hop off when turtles turn orange.`
     }
     if (worstBreak.cause === 'car') {
-      return `${who} was caught in the ${worstBreak.laneLabel}. Wait on the middle grass for a wider gap, and try lines of ${target}.`
+      return `${who} was caught in the ${worstBreak.laneLabel}. Wait on the grass for a gap; try lines of ${target}.`
     }
-    return `${who} slipped in the ${worstBreak.laneLabel}. Line up two river logs before stepping off, and try lines of ${target}.`
+    return `${who} slipped in the ${worstBreak.laneLabel}. Line up two logs before stepping off.`
   }
 
   const hazardPhrase = top.cause === 'divingTurtle'
@@ -1088,15 +1087,17 @@ export function buildSummary(state: WaddleState): string {
     : top.cause === 'rapids'
       ? 'wait for aligned logs before stepping off'
       : 'save FLAP to leap past tight cars'
+  const losses = bumps > 0 ? `Lost ${livesWord}, mostly to ${hazardPhrase}. ` : 'No line breaks. '
 
+  // The end card already shows ducklings home and best line; this names the
+  // hazard and one next step.
   if (biggestFamily <= 1) {
-    const lossNote = bumps > 0 ? `, losing ${livesWord} mostly to ${hazardPhrase}` : ''
-    return `${delivered} home with zero line breaks${lossNote}. Next run, ${hazardTip} and try leading ${target} ducklings together for ×${target * target} points.`
+    return `${losses}Next: lead ${target} ducklings at once for ×${target * target}.`
   }
   if (biggestFamily === 2) {
-    const lossNote = bumps > 0 ? ` (${livesWord} lost, mostly to ${hazardPhrase})` : ''
-    return `${delivered} home in pairs with zero breaks${lossNote}. Try a line of ${target} next for ×${target * target} points, and ${hazardTip}.`
+    return `${losses}Next: try a line of ${target} for ×${target * target}.`
   }
-  const lossNote = bumps > 0 ? `, losing ${livesWord} mostly to ${hazardPhrase}` : ''
-  return `${delivered} home in lines up to ${biggestFamily} with zero breaks${lossNote}. Next time ${hazardTip}, or push for a line of ${target} when lanes align.`
+  return bumps > 0
+    ? `Lost ${livesWord}, mostly to ${hazardPhrase} — ${hazardTip}.`
+    : `No line breaks. Push for a line of ${target} when lanes align.`
 }

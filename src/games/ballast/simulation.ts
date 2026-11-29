@@ -1013,20 +1013,22 @@ export function summaryFor(state: BallastState): string {
   if (!death) {
     return `${depth}m descended — ${tail}`
   }
+  // The end card already lists depth, best hold and censers, so a death line
+  // carries only the fix.
   const { timing, metres: extraM } = formatTimingAdvice(death.brakeTime, death.neededDepth)
   switch (death.cause) {
     case 'wall_no_flip':
-      return `Pulled into the ${death.hitSide} wall at ${depth}m — flipping ${timing} earlier (${extraM}m higher) clears it. ${tail}`
+      return `Pulled into the ${death.hitSide} wall — flipping ${timing} earlier (${extraM}m higher) clears it.`
     case 'wall_late_flip':
-      return `Flipped ${timing} too late for the ${death.hitSide} wall at ${depth}m — ${extraM}m higher clears it. ${tail}`
+      return `Flipped ${timing} too late for the ${death.hitSide} wall — ${extraM}m higher clears it.`
     case 'tooth_late_flip':
-      return `Flipped ${timing} too late for the spur at ${depth}m — ${extraM}m higher clears it. ${tail}`
+      return `Flipped ${timing} too late for the spur — ${extraM}m higher clears it.`
     case 'tooth_into_stone':
-      return `Drifted into the spur at ${depth}m — flipping ${timing} earlier (${extraM}m higher) clears it. ${tail}`
+      return `Drifted into the spur — flipping ${timing} earlier (${extraM}m higher) clears it.`
     case 'rode_too_tight':
-      return `Rode too tight on a x${death.multiplierAtDeath.toFixed(1)} line at ${depth}m — flipping ${timing} earlier (${extraM}m higher) banks it. ${tail}`
+      return `Rode too tight on a x${death.multiplierAtDeath.toFixed(1)} line — flipping ${timing} earlier (${extraM}m higher) banks it.`
     case 'arch_clipped':
-      return `Clipped the arch pier at ${depth}m — flipping ${timing} earlier (${extraM}m higher) threads the gate. ${tail}`
+      return `Clipped the arch pier — flipping ${timing} earlier (${extraM}m higher) threads the gate.`
   }
 }
 

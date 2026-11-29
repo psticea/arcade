@@ -7,6 +7,7 @@ import type { GameDefinition } from './lib/types.ts'
 import './styles/theme.css'
 import './styles/lobby.css'
 import './styles/briefing.css'
+import './styles/overlay.css'
 
 interface Session {
   game: GameDefinition

@@ -263,7 +263,8 @@ describe('BALLAST start hold and physics', () => {
     const recap = summaryFor(state)
     expect(recap).toMatch(/Flipped \d+\.\d+s too late/i)
     expect(recap).toMatch(/\d+m higher clears it/i)
-    expect(recap).toMatch(/2 censers/i)
+    // Censers are on the stats row; the coaching line does not repeat them.
+    expect(recap).not.toMatch(/censer/i)
   })
 
   it('counterfactual lateness replay finds a real clearing shift for late-flip deaths', () => {
