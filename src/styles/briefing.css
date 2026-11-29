@@ -1,0 +1,451 @@
+/* ===================== Briefing ===================== */
+
+/*
+ * The one place a game uses words, so they are big: the game's print on one
+ * side, a short read in ink on paper on the other. It scrolls rather than
+ * shrinks — on a small phone the type stays readable and START stays pinned
+ * under the thumb. Same print rules as the lobby: flat ink, hard edges,
+ * off-register accent layers, never glow or blur.
+ */
+
+.briefing {
+  position: absolute;
+  inset: 0;
+  z-index: 12;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  /* Opaque: this also opens over a live game from the pause menu. */
+  background-color: var(--paper);
+  color: var(--ink);
+  isolation: isolate;
+  animation: fade-in 200ms ease;
+}
+
+.briefing::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  background-image: var(--grain);
+  mix-blend-mode: multiply;
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+.briefing-layout {
+  display: grid;
+  grid-template-columns: minmax(260px, 36%) minmax(0, 680px);
+  justify-content: center;
+  gap: clamp(28px, 4.4vw, 80px);
+  min-height: 100%;
+  padding:
+    calc(env(safe-area-inset-top, 0px) + clamp(14px, 1.6vw, 24px))
+    clamp(14px, 2vw, 28px)
+    calc(env(safe-area-inset-bottom, 0px) + clamp(14px, 1.6vw, 24px));
+}
+
+/* --- the print --- */
+
+.briefing-poster {
+  position: sticky;
+  top: clamp(14px, 1.6vw, 24px);
+  height: calc(100dvh - 2 * clamp(14px, 1.6vw, 24px));
+  margin: 0;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--ink);
+}
+
+.briefing-poster img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  animation: briefing-poster-in 1400ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes briefing-poster-in {
+  from { transform: scale(1.1); }
+}
+
+.briefing-poster figcaption {
+  position: absolute;
+  inset: auto 0 0 0;
+  padding: 90px clamp(20px, 2.4vw, 36px) clamp(20px, 2.4vw, 34px);
+  background: linear-gradient(to top, rgba(18, 19, 24, 0.9) 0%, rgba(18, 19, 24, 0.5) 55%, rgba(18, 19, 24, 0) 100%);
+}
+
+.briefing-title {
+  font-family: var(--font-poster);
+  font-size: clamp(58px, 6vw, 108px);
+  font-weight: 900;
+  line-height: 0.86;
+  letter-spacing: 0.02em;
+  color: var(--paper);
+  text-shadow: 5px 4px 0 var(--accent);
+}
+
+.briefing-mode {
+  display: inline-block;
+  margin-top: 14px;
+  padding: 3px 10px 1px;
+  background: var(--paper);
+  font-family: var(--font-poster);
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  color: var(--ink);
+}
+
+/* --- the read --- */
+
+.briefing-content {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 20px;
+  padding: 0;
+  animation: briefing-content-in 700ms cubic-bezier(0.22, 1, 0.36, 1) 120ms backwards;
+}
+
+@keyframes briefing-content-in {
+  from { opacity: 0; transform: translateY(14px); }
+}
+
+.briefing-goal {
+  max-width: 38ch;
+  font-size: clamp(24px, 2vw, 30px);
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--ink);
+  text-wrap: pretty;
+}
+
+/* Headings sit on a block of the game's own ink. */
+.briefing-heading {
+  display: inline-block;
+  margin-bottom: 10px;
+  padding: 3px 10px 1px;
+  background: var(--accent);
+  font-family: var(--font-poster);
+  font-size: 21px;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+
+.briefing-controls,
+.briefing-points {
+  list-style: none;
+}
+
+/* One shared key column, sized by the widest key group, so every action
+   starts on the same line. */
+.briefing-controls {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 10px 22px;
+  align-items: center;
+}
+
+.briefing-controls li {
+  display: contents;
+}
+
+.briefing-keys {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Keycaps are ink blocks with the accent layer printed off-register. */
+.briefing-keys kbd,
+.briefing-hint kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: 46px;
+  height: 46px;
+  padding: 0 14px;
+  border-radius: 4px;
+  background: var(--ink);
+  box-shadow: 3px 3px 0 var(--accent);
+  font-family: var(--font-poster);
+  font-size: 21px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--paper);
+  white-space: nowrap;
+}
+
+.briefing-keys kbd.is-glyph {
+  width: 46px;
+  padding: 0;
+  font-family: var(--font-body);
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+
+.briefing-or {
+  margin: 0 4px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+
+.briefing-action {
+  font-size: 21px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--ink);
+}
+
+.briefing-hold {
+  display: inline-block;
+  margin-left: 10px;
+  padding: 2px 9px 0;
+  border: 2px solid var(--ink);
+  border-radius: 3px;
+  font-family: var(--font-poster);
+  font-size: 15px;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink);
+  vertical-align: 3px;
+}
+
+.briefing-points {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.briefing-points li {
+  position: relative;
+  padding-left: 28px;
+  font-size: 20px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--ink);
+}
+
+.briefing-points li::before {
+  content: '';
+  position: absolute;
+  left: 3px;
+  top: 0.42em;
+  width: 11px;
+  height: 11px;
+  background: var(--ink);
+  box-shadow: 2px 2px 0 var(--accent);
+  transform: rotate(45deg);
+}
+
+.briefing-watch {
+  max-width: 44ch;
+  font-size: 20px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--ink);
+}
+
+.briefing-tip {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  max-width: 52ch;
+  padding: 16px 20px;
+  border-radius: 3px;
+  background: var(--accent);
+  box-shadow: 5px 5px 0 var(--ink);
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--ink);
+}
+
+.briefing-tip svg {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* --- actions --- */
+
+.briefing-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+  margin-top: 6px;
+}
+
+.briefing-start,
+.briefing-back {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 64px;
+  border-radius: 4px;
+  font-family: var(--font-poster);
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  cursor: pointer;
+  transition: transform 140ms ease, box-shadow 140ms ease;
+}
+
+.briefing-start {
+  padding: 0 46px 0 38px;
+  border: none;
+  background: var(--ink);
+  font-size: 30px;
+  color: var(--paper);
+  box-shadow: 5px 5px 0 var(--accent);
+}
+
+.briefing-start svg {
+  width: 22px;
+  height: 22px;
+  fill: var(--accent);
+}
+
+.briefing-start:hover {
+  transform: translate(-2px, -2px);
+  box-shadow: 7px 7px 0 var(--accent);
+}
+
+.briefing-start:active {
+  transform: translate(3px, 3px);
+  box-shadow: 2px 2px 0 var(--accent);
+}
+
+.briefing-back {
+  padding: 0 30px;
+  border: 2.5px solid var(--ink);
+  background: var(--paper);
+  font-size: 24px;
+  color: var(--ink);
+}
+
+.briefing-back:hover {
+  background: var(--paper-deep);
+}
+
+.briefing-back:active {
+  transform: translate(2px, 2px);
+}
+
+.briefing-start:focus-visible,
+.briefing-back:focus-visible {
+  outline: 3px solid var(--ink);
+  outline-offset: 6px;
+}
+
+.briefing-hint {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+
+.briefing-hint kbd {
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  font-size: 16px;
+  box-shadow: 2px 2px 0 var(--accent);
+}
+
+.briefing-hint kbd:not(:first-child) {
+  margin-left: 12px;
+}
+
+/* --- phones held upright and narrow windows: the print becomes a banner --- */
+
+@media (max-width: 760px), (orientation: portrait) and (max-width: 1024px) {
+  .briefing-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+    padding-bottom: 0;
+  }
+
+  .briefing-poster {
+    position: relative;
+    top: 0;
+    height: clamp(190px, 30vh, 300px);
+  }
+
+  .briefing-poster figcaption {
+    padding: 60px 20px 18px;
+  }
+
+  .briefing-title {
+    font-size: clamp(54px, 15vw, 82px);
+    text-shadow: 4px 3px 0 var(--accent);
+  }
+
+  .briefing-mode {
+    margin-top: 10px;
+    font-size: 18px;
+  }
+
+  .briefing-content {
+    gap: 24px;
+    padding: 0 4px;
+  }
+
+  .briefing-goal { font-size: 22px; }
+  .briefing-heading { margin-bottom: 12px; font-size: 19px; }
+  .briefing-controls { gap: 14px 16px; }
+  .briefing-action { font-size: 19px; }
+  .briefing-points li,
+  .briefing-watch { font-size: 19px; }
+  .briefing-tip { font-size: 17px; padding: 14px 16px; margin-right: 5px; }
+
+  .briefing-keys kbd {
+    min-width: 42px;
+    height: 42px;
+    font-size: 19px;
+  }
+
+  .briefing-keys kbd.is-glyph { width: 42px; }
+
+  /* START pinned to the bottom so it is always under a thumb. */
+  .briefing-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    flex-wrap: nowrap;
+    margin: 0 -18px;
+    padding: 18px 23px calc(env(safe-area-inset-bottom, 0px) + 16px) 18px;
+    background: var(--paper);
+    border-top: 2.5px solid var(--ink);
+  }
+
+  .briefing-start { flex: 1; min-height: 60px; }
+  .briefing-back { min-height: 60px; padding: 0 22px; }
+  .briefing-hint { display: none; }
+}
+
+/* Phones: stack each key group above its action so the words get the width. */
+@media (max-width: 560px) {
+  .briefing-controls {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  .briefing-action {
+    margin-bottom: 10px;
+  }
+}

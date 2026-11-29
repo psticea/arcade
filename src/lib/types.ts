@@ -71,11 +71,15 @@ export interface GameMode {
 
 /** One line of the controls table in a game's briefing. */
 export interface ControlLine {
-  /** The key, as the player sees it: 'â† â†’', 'SPACE', 'â†‘'. */
+  /**
+   * The keys, as the player sees them. Alternatives are separated by ' / '
+   * ('SPACE / click'); arrow glyphs separated by spaces ('← →') each get
+   * their own keycap.
+   */
   keys: string
   /** The same control on a touch device, when it differs. */
   touchKeys?: string
-  /** What it does, in plain language. */
+  /** What it does, in a few plain words. */
   action: string
   /** Whether it is tapped or held — the difference is often the whole skill. */
   hold?: boolean
@@ -86,19 +90,18 @@ export interface ControlLine {
  *
  * Every game in this arcade is deliberately wordless while you play, which is
  * good for the playing and terrible for the first thirty seconds. This is the
- * one place the game is allowed to explain itself — so it has to be complete
- * enough that nothing is a mystery, and short enough that it is actually read.
+ * one place the game is allowed to explain itself, and it is read at a glance
+ * by players of every age — so every field is a short line in plain words,
+ * not the full rulebook.
  */
 export interface GameBriefing {
-  /** One or two sentences of fiction. Sets the tone, never the rules. */
-  story: string
-  /** What the player is trying to do, in one sentence. */
+  /** What the player is trying to do, in one or two short sentences. */
   goal: string
-  /** How the run ends. Every distinct failure, because surprises are unfair. */
-  ends: string
-  /** How points are earned, most important first. */
-  scoring: string[]
   controls: ControlLine[]
+  /** How points are earned, most important first. Three short lines at most. */
+  points: string[]
+  /** What ends the run or costs a life, in one sentence. */
+  watchOut: string
   /** The one thing an expert knows that a beginner does not. */
   tip?: string
 }
@@ -108,10 +111,10 @@ export interface GameDefinition {
   id: string
   name: string
   tagline: string
-  /** What the arrows mean in this game. */
-  arrows: string
-  /** What SPACE does in this game. */
-  space: string
+  /** Portrait key art (2:3), used by the launcher and the briefing. */
+  art: string
+  /** CSS `object-position` keeping the art's subject in frame when cropped. */
+  artFocus: string
   accent: string
   modes: GameMode[]
   /** Which of the five keys this game uses, for the on-screen touch controls. */
@@ -132,7 +135,7 @@ export interface GameDefinition {
   touchLayout?: 'dpad' | 'split' | 'swipe'
   /** Labels for the `split` layout's right-hand cluster. */
   touchLabels?: { primary: string; secondary?: string; tertiary?: string }
-  /** Goal, story, scoring and controls, shown before the game starts. */
+  /** Goal, controls, points and dangers, shown before the game starts. */
   briefing: GameBriefing
   load: () => Promise<{ default: GameModule }>
 }

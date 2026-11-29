@@ -5,6 +5,8 @@ import { GameBriefing } from './arcade/GameBriefing.tsx'
 import { hasBeenBriefed, markBriefed } from './arcade/briefed.ts'
 import type { GameDefinition } from './lib/types.ts'
 import './styles/theme.css'
+import './styles/lobby.css'
+import './styles/briefing.css'
 
 interface Session {
   game: GameDefinition

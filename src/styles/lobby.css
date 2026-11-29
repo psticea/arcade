@@ -1,0 +1,474 @@
+/* ===================== Lobby: the print wall ===================== */
+
+/*
+ * Four hand-pulled screen prints pinned edge to edge on a sheet of paper.
+ * The open print takes most of the wall; the others close to narrow strips.
+ * Everything here obeys the prints' own rules: flat inks, hard edges, paper
+ * grain, and colour layers that land slightly off-register — never glow,
+ * blur or soft shadow.
+ */
+
+.lobby {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding:
+    calc(env(safe-area-inset-top, 0px) + 4px)
+    clamp(10px, 1.4vw, 22px)
+    calc(env(safe-area-inset-bottom, 0px) + clamp(10px, 1.4vw, 22px));
+  background-color: var(--paper);
+  color: var(--ink);
+  overflow: hidden;
+  isolation: isolate;
+}
+
+/* Paper grain over everything, prints included, so it all reads as one sheet. */
+.lobby::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  background-image: var(--grain);
+  mix-blend-mode: multiply;
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+.lobby-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 60px;
+  padding: 0 4px;
+}
+
+.lobby-mark {
+  font-family: var(--font-poster);
+  font-size: 34px;
+  font-weight: 900;
+  letter-spacing: 0.3em;
+  color: var(--ink);
+  /* The accent layer printed a hair off-register. */
+  text-shadow: 3px 2px 0 var(--accent);
+  transition: text-shadow 400ms ease;
+}
+
+.lobby-keys {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+
+.lobby-keys span {
+  margin: 0 14px 0 4px;
+}
+
+.lobby-keys span:last-child {
+  margin-right: 0;
+}
+
+.lobby-keys kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: 30px;
+  height: 30px;
+  padding: 0 7px;
+  border-radius: 4px;
+  background: var(--ink);
+  font-family: var(--font-body);
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--paper);
+}
+
+.lobby-keys kbd.is-wide {
+  padding: 0 11px;
+  font-family: var(--font-poster);
+  font-size: 16px;
+  letter-spacing: 0.08em;
+}
+
+/* --- the wall --- */
+
+.wall {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: clamp(8px, 0.9vw, 14px);
+}
+
+.poster {
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--ink);
+  transition: flex-grow 700ms var(--ease);
+}
+
+.poster.is-open {
+  flex-grow: 4.6;
+}
+
+.poster-art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scale(1.1);
+  transition: transform 1600ms var(--ease);
+  user-select: none;
+}
+
+.poster.is-open .poster-art {
+  transform: scale(1);
+}
+
+/* Closed prints sit under a flat ink wash so the open one owns the wall. */
+.poster::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: var(--ink);
+  opacity: 0.38;
+  transition: opacity 400ms ease;
+  pointer-events: none;
+}
+
+.poster.is-open::before,
+.poster:not(.is-open):hover::before {
+  opacity: 0;
+}
+
+/* Darkness at the foot of the open print so type always sits on calm ground. */
+.poster.is-open::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: linear-gradient(to top, rgba(18, 19, 24, 0.9) 0%, rgba(18, 19, 24, 0.55) 30%, rgba(18, 19, 24, 0) 56%);
+  pointer-events: none;
+}
+
+/* --- closed: the strip --- */
+
+.poster-spine {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 0;
+  background: none;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  transition: opacity 250ms ease;
+}
+
+.poster.is-open .poster-spine {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* The name printed on a paper label stuck across the foot of the print. */
+.poster-spine-name {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  margin-bottom: 18px;
+  padding: 14px 6px;
+  background: var(--paper);
+  font-family: var(--font-poster);
+  font-size: clamp(26px, 2.3vw, 36px);
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  color: var(--ink);
+  box-shadow: -4px 3px 0 var(--accent);
+  transition: box-shadow 200ms ease;
+}
+
+.poster-spine:hover .poster-spine-name,
+.poster-spine:focus-visible .poster-spine-name {
+  box-shadow: -7px 5px 0 var(--accent);
+}
+
+.poster-spine:focus-visible {
+  outline: 4px solid var(--ink);
+  outline-offset: -4px;
+}
+
+/* --- open: the billing block --- */
+
+.poster-body {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
+  max-width: 640px;
+  padding: clamp(22px, 3.4vw, 50px);
+}
+
+.poster-body > * {
+  opacity: 0;
+  transform: translateY(18px);
+  transition:
+    opacity 200ms ease,
+    transform 200ms ease;
+}
+
+.poster.is-open .poster-body > * {
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity 600ms var(--ease),
+    transform 700ms var(--ease);
+}
+
+.poster.is-open .poster-body > :nth-child(1) { transition-delay: 220ms; }
+.poster.is-open .poster-body > :nth-child(2) { transition-delay: 290ms; }
+.poster.is-open .poster-body > :nth-child(3) { transition-delay: 350ms; }
+.poster.is-open .poster-body > :nth-child(4) { transition-delay: 400ms; }
+.poster.is-open .poster-body > :nth-child(5) { transition-delay: 440ms; }
+
+.poster-title {
+  font-family: var(--font-poster);
+  font-size: clamp(66px, 7.6vw, 118px);
+  font-weight: 900;
+  line-height: 0.86;
+  letter-spacing: 0.02em;
+  color: var(--paper);
+  /* Two layers, the accent printed off-register beneath the paper white. */
+  text-shadow: 5px 4px 0 var(--accent);
+}
+
+.poster-tagline {
+  max-width: 30ch;
+  font-size: clamp(19px, 1.6vw, 24px);
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--paper);
+  text-wrap: balance;
+}
+
+.poster-modes {
+  display: flex;
+  gap: 0;
+  margin-top: 6px;
+  border: 2px solid var(--paper);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.poster-mode {
+  min-height: 44px;
+  padding: 0 20px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  font-family: var(--font-poster);
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--paper);
+  cursor: pointer;
+  transition: background-color 200ms ease, color 200ms ease;
+}
+
+.poster-mode + .poster-mode {
+  border-left: 2px solid var(--paper);
+}
+
+.poster-mode:not(.is-selected):hover {
+  background: rgba(239, 230, 211, 0.16);
+}
+
+.poster-mode.is-selected {
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.poster-mode:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: -5px;
+}
+
+.poster-mode-desc {
+  margin-top: -2px;
+  font-size: 16px;
+  font-weight: 500;
+  color: rgba(239, 230, 211, 0.85);
+}
+
+.poster-actions {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  margin-top: 10px;
+}
+
+.poster-play {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 64px;
+  padding: 0 40px 0 32px;
+  border: none;
+  border-radius: 4px;
+  background: var(--accent);
+  font-family: var(--font-poster);
+  font-size: 30px;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  color: var(--ink);
+  cursor: pointer;
+  /* A paper layer peeking out beneath: the button is a printed block. */
+  box-shadow: 5px 5px 0 var(--paper);
+  transition: transform 140ms ease, box-shadow 140ms ease;
+}
+
+.poster-play svg {
+  width: 22px;
+  height: 22px;
+  fill: currentColor;
+}
+
+.poster-play:hover {
+  transform: translate(-2px, -2px);
+  box-shadow: 7px 7px 0 var(--paper);
+}
+
+.poster-play:active {
+  transform: translate(3px, 3px);
+  box-shadow: 2px 2px 0 var(--paper);
+}
+
+.poster-play:focus-visible {
+  outline: 3px solid var(--paper);
+  outline-offset: 8px;
+}
+
+.poster-best {
+  font-family: var(--font-poster);
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  font-variant-numeric: tabular-nums;
+  color: var(--paper);
+}
+
+.poster-best span {
+  margin-right: 6px;
+  font-size: 16px;
+  letter-spacing: 0.16em;
+  color: var(--accent);
+}
+
+/* --- phones held upright: the wall stacks --- */
+
+@media (max-width: 760px), (orientation: portrait) and (max-width: 1024px) {
+  .lobby-head {
+    min-height: 52px;
+  }
+
+  .lobby-mark {
+    font-size: 26px;
+  }
+
+  .lobby-keys {
+    display: none;
+  }
+
+  .wall {
+    flex-direction: column;
+  }
+
+  .poster {
+    flex: 0 0 68px;
+  }
+
+  .poster.is-open {
+    flex-grow: 1;
+  }
+
+  .poster-art {
+    transform: scale(1.04);
+  }
+
+  .poster-spine {
+    align-items: center;
+    justify-content: flex-start;
+    padding: 0 0 0 14px;
+  }
+
+  .poster-spine-name {
+    writing-mode: horizontal-tb;
+    transform: none;
+    margin: 0;
+    padding: 4px 12px 2px;
+    font-size: 28px;
+  }
+
+  .poster.is-open::after {
+    background: linear-gradient(to top, rgba(18, 19, 24, 0.94) 0%, rgba(18, 19, 24, 0.7) 40%, rgba(18, 19, 24, 0) 74%);
+  }
+
+  .poster-body {
+    gap: 10px;
+    padding: 20px;
+  }
+
+  .poster-title {
+    font-size: clamp(56px, 15vw, 86px);
+    text-shadow: 4px 3px 0 var(--accent);
+  }
+
+  .poster-tagline {
+    font-size: 18px;
+  }
+
+  .poster-mode-desc {
+    font-size: 15px;
+  }
+
+  .poster-actions {
+    align-self: stretch;
+    gap: 16px;
+    padding-right: 5px;
+  }
+
+  .poster-play {
+    flex: 1;
+    justify-content: center;
+    min-height: 60px;
+  }
+}
+
+/* Short screens (landscape phones, small laptops): trim the billing block. */
+@media (max-height: 640px) {
+  .lobby-head { min-height: 46px; }
+  .poster-mode-desc { display: none; }
+  .poster-body { gap: 10px; padding: 20px 24px; }
+  .poster-title { font-size: clamp(48px, 6vw, 72px); }
+  .poster-tagline { font-size: 17px; }
+  .poster-play { min-height: 54px; font-size: 26px; }
+}
+
+@media (max-width: 760px) and (max-height: 700px) {
+  .poster { flex-basis: 56px; }
+  .poster-spine-name { font-size: 24px; }
+}

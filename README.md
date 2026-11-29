@@ -173,9 +173,10 @@ is why `vite.config.ts` sets `base: '/arcade/'`.
 
 The arcade is keyboard-first, but it is fully playable on a phone.
 
-On a coarse pointer the picker swaps its keyboard hints for tappable controls —
-mode rows are real buttons and there is an explicit **PLAY** button, rather than
-a second tap on the selected cabinet, which nobody could discover. In a game, an
+On a coarse pointer the lobby hides its keyboard hints. Every print on the wall
+is a real button that opens it, modes are tappable, and there is an explicit
+**PLAY** button rather than a second tap on the selected game, which nobody
+could discover. In a game, an
 on-screen pad appears: a d-pad, an action button labelled with that game's verb
 (SURGE, FLAP, BURN, PHASE), and a pause button. BALLAST needs only one input,
 so the whole screen is its tap target.
@@ -203,7 +204,8 @@ corners instead and can overlay a full-height canvas.
 
 ```
 src/
-  arcade/     the shell: cabinet picker, HUD, pause, game over, initials, scores
+  arcade/     the shell: print-wall lobby, briefing, HUD, pause, game over, initials, scores
+  assets/art/ one screen-print key-art poster per game (lobby + briefing)
   games/      one folder per cabinet, each exporting a GameModule
   lib/        prng · loop · input · juice · neon · audio · math · emitter
 ```
