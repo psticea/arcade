@@ -22,6 +22,7 @@ import {
   REFUEL_QUALITY,
   ROTATE_RATE,
   SHIP_RADIUS,
+  SPARE_DRONES,
   SPAWN_DEPTH,
   STRANDED_AFTER,
   TERRAIN_STEP,
@@ -29,8 +30,10 @@ import {
   approachQuality,
   altitude,
   biomeFor,
+  canDeploySpare,
   createState,
   createTerrain,
+  deploySpare,
   groundUnderLegs,
   nextCavern,
   normaliseAngle,
@@ -460,6 +463,65 @@ describe('DESCENT landing', () => {
     const frozen = JSON.stringify(state)
     run(state, 1)
     expect(JSON.stringify(state)).toBe(frozen)
+  })
+
+  it('records the pad limits so feedback can show how close a landing was', () => {
+    const state = dropOnto(released(createState(createRng(21), 21)), 3, 0.6, 0.05)
+    expect(state.lastLanding?.speedLimit).toBeGreaterThan(state.lastLanding?.speed ?? Infinity)
+    expect(state.lastLanding?.tiltLimit).toBeGreaterThan(PERFECT_TILT)
+  })
+})
+
+describe('DESCENT spare drone', () => {
+  it('lowers a spare into the same cave after the first wreck, keeping score and fuel', () => {
+    const state = dropOnto(released(createState(createRng(22), 22)), 1, MAX_SAFE_SPEED + 3, 0)
+    state.score = 1234
+    const fuel = state.fuel
+    const terrain = state.terrain
+    expect(state.spares).toBe(SPARE_DRONES)
+    expect(canDeploySpare(state)).toBe(true)
+
+    expect(deploySpare(state, createRng(5))).toBe(true)
+    expect(state.phase).toBe('flying')
+    expect(state.holding).toBe(true)
+    expect(state.onSpare).toBe(true)
+    expect(state.spares).toBe(SPARE_DRONES - 1)
+    expect(state.terrain).toBe(terrain)
+    expect(state.score).toBe(1234)
+    expect(state.fuel).toBe(fuel)
+    expect(state.crash).toBeUndefined()
+    expect(state.ship.y).toBeCloseTo(terrainCeilingAt(state.terrain, state.ship.x) + SPAWN_DEPTH, 6)
+  })
+
+  it('ends the run on a wreck once the spares are gone', () => {
+    const state = dropOnto(released(createState(createRng(23), 23)), 1, MAX_SAFE_SPEED + 3, 0)
+    deploySpare(state, createRng(5))
+    dropOnto(released(state), 1, MAX_SAFE_SPEED + 3, 0)
+    expect(state.phase).toBe('wrecked')
+    expect(canDeploySpare(state)).toBe(false)
+    expect(deploySpare(state, createRng(6))).toBe(false)
+    expect(state.phase).toBe('wrecked')
+  })
+
+  it('cannot launch a spare on an empty tank or after being stranded', () => {
+    const dry = released(createState(createRng(24), 24))
+    dry.fuel = 0
+    dropOnto(dry, 1, MAX_SAFE_SPEED + 3, 0)
+    expect(dry.phase).toBe('wrecked')
+    expect(deploySpare(dry, createRng(5))).toBe(false)
+
+    const flying = released(createState(createRng(25), 25))
+    expect(deploySpare(flying, createRng(5))).toBe(false)
+    expect(flying.spares).toBe(SPARE_DRONES)
+  })
+
+  it('clears the spare flag on reaching the next cave', () => {
+    const state = dropOnto(released(createState(createRng(26), 26)), 1, MAX_SAFE_SPEED + 3, 0)
+    deploySpare(state, createRng(5))
+    dropOnto(released(state), 1, 0.5, 0)
+    expect(state.phase).toBe('landed')
+    nextCavern(state, createRng(7))
+    expect(state.onSpare).toBe(false)
   })
 })
 

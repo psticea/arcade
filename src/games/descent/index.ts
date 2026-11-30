@@ -11,11 +11,12 @@ import { fitCanvas } from '../../lib/neon.ts'
 import { formatScore } from '../../lib/math.ts'
 import { getAudio, type DroneHandle } from '../../lib/audio.ts'
 import {
-  FUEL_CAPACITY, altitude, approachQuality, createState, nextCavern, padAt, step,
-  type DescentState,
+  FUEL_CAPACITY, altitude, approachQuality, canDeploySpare, createState, deploySpare, nextCavern,
+  padAt, step, type DescentState,
 } from './simulation.ts'
 import { createView, render, updateView, type RenderOptions } from './renderer.ts'
 import { resetCamera, type ViewSignals } from './art/view.ts'
+import { preloadBackdrop } from './art/backdrops.ts'
 
 /** Beat between a resolved landing and the next cavern, so the result lands. */
 const CAVERN_PAUSE = 1.6
@@ -24,6 +25,8 @@ const CAVERN_PAUSE = 1.6
  * hull come apart and understand why; short enough not to feel like a penalty.
  */
 const END_BEAT = 1.35
+/** Beat between a wreck and the spare drone being lowered in. */
+const SPARE_BEAT = 1.5
 
 const QUIET: ViewSignals = {
   thrusting: false, hardBurn: false, groundEffect: 0, scraped: false,
@@ -81,7 +84,7 @@ export function summaryFor(state: DescentState): string {
       }
       return state.landings === 0
         ? 'Hit bare rock too fast. Tap THRUST to soften the drop onto the glowing ×1 pad.'
-        : 'Hit rock too fast. Hold SURVEY (↓) to stop time and plan your approach.'
+        : 'Hit rock too fast. Hold SURVEY to stop time and plan your approach.'
     }
   }
 }
@@ -96,6 +99,8 @@ const descent: GameModule = {
     const touch = isCoarsePointer()
 
     const state: DescentState = createState(rng, options.seed)
+    preloadBackdrop(state.terrain.biome)
+    preloadBackdrop('crystal')
     const view = createView(createRng(options.seed ^ 0x2b1c4d), state)
     let size = fitCanvas(canvas)
     let finished = false
@@ -196,6 +201,7 @@ const descent: GameModule = {
       lampBoost: 1,
       sideControls: false,
       reducedMotion: motionQuery?.matches === true,
+      thrustButton: undefined,
     }
     const onMotionChange = (e: MediaQueryListEvent) => {
       renderOptions.reducedMotion = e.matches
@@ -208,14 +214,26 @@ const descent: GameModule = {
       const top = stack.getBoundingClientRect().top - canvas.getBoundingClientRect().top
       return Math.max(120, size.height - top + 14)
     }
+    const measureThrust = () => {
+      const button = canvas.parentElement?.querySelector('.touch-thrust')
+      if (!button) return undefined
+      const rect = button.getBoundingClientRect()
+      const origin = canvas.getBoundingClientRect()
+      return {
+        x: rect.left - origin.left + rect.width / 2,
+        y: rect.top - origin.top + rect.height / 2,
+        radius: rect.width / 2,
+      }
+    }
     let sinceMeasure = 0
     const layout = () => {
       const compact = size.width <= 560
       const shortLandscape = size.height <= 460 && size.width > size.height
-      renderOptions.insetTop = shortLandscape ? 56 : compact ? 82 : 96
+      renderOptions.insetTop = shortLandscape ? 56 : compact ? 96 : 104
       renderOptions.insetBottom = shortLandscape ? 20 : touch ? controlsInset() : 12
       renderOptions.lampBoost = touch || compact ? 1.3 : 1.1
       renderOptions.sideControls = touch && shortLandscape
+      renderOptions.thrustButton = touch ? measureThrust() : undefined
     }
     layout()
     resetCamera(view, isPortrait())
@@ -232,10 +250,12 @@ const descent: GameModule = {
     const emitHud = () => {
       emitter.emit('hud', {
         score: state.score,
-        primaryLabel: 'RUN MULT',
-        primaryValue: `x${state.runMultiplier}`,
-        secondaryLabel: 'CAVERN',
+        primaryLabel: 'BONUS',
+        primaryValue: `×${state.runMultiplier}`,
+        secondaryLabel: 'CAVE',
         secondaryValue: String(state.cavern + 1),
+        tertiaryLabel: 'SPARE',
+        tertiaryValue: String(state.spares),
         gauge: state.fuel / FUEL_CAPACITY,
         gaugeLabel: 'FUEL',
       })
@@ -318,7 +338,20 @@ const descent: GameModule = {
         if (state.phase === 'wrecked' || state.phase === 'stranded') {
           endingFor += dt
           updateView(view, state, { ...QUIET, portrait }, dt)
-          if (endingFor >= END_BEAT) finish()
+          if (canDeploySpare(state)) {
+            if (endingFor >= SPARE_BEAT && deploySpare(state, rng)) {
+              endingFor = 0
+              resetCamera(view, portrait)
+              view.wreckedFor = 0
+              view.fade = 1
+              lowFuelWarned = state.fuel / FUEL_CAPACITY < 0.25 ? 1 : 0
+              audio.play({ frequency: 392, endFrequency: 523, duration: 0.18, waveform: 'triangle', volume: 0.22 })
+              audio.play({ frequency: 523, endFrequency: 784, duration: 0.26, waveform: 'sine', volume: 0.18, attack: 0.09 })
+              emitHud()
+            }
+          } else if (endingFor >= END_BEAT) {
+            finish()
+          }
           input.endFrame()
           return
         }
@@ -329,6 +362,7 @@ const descent: GameModule = {
           if (transition >= CAVERN_PAUSE) {
             transition = 0
             nextCavern(state, rng)
+            preloadBackdrop(state.terrain.biome)
             resetCamera(view, portrait)
             lowFuelWarned = state.fuel / FUEL_CAPACITY < 0.25 ? 1 : 0
           }

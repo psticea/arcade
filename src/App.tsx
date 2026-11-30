@@ -8,6 +8,7 @@ import './styles/theme.css'
 import './styles/lobby.css'
 import './styles/briefing.css'
 import './styles/overlay.css'
+import './styles/descent.css'
 
 interface Session {
   game: GameDefinition

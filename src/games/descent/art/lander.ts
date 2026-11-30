@@ -3,6 +3,7 @@ import {
   FUEL_CAPACITY,
   LEG_SPREAD,
   SHIP_RADIUS,
+  altitude,
   approachQuality,
   padAt,
   safeSpeedFor,
@@ -24,6 +25,8 @@ import {
 } from './palette.ts'
 import type { DescentFrame } from './frame.ts'
 import { lampSprite, stampGlow } from './sprites.ts'
+
+const PRINT_AMBER: Rgb = [255, 176, 0]
 
 /**
  * The expedition survey drone.
@@ -47,7 +50,12 @@ export function drawLander(frame: DescentFrame, state: DescentState, hardBurn: b
   }
 
   const bob = state.holding ? Math.sin(view.time * 2.2) * 0.12 : 0
-  const size = clamp(10 / frame.scale, 1, 2.4)
+  // Zoomed out over the whole cave, or high above the rock, the drone is drawn
+  // larger than its hitbox so a child finds it first; in the last few metres it
+  // returns to true size so the feet visibly meet the deck.
+  const height = state.holding ? Infinity : altitude(state)
+  const lift = 1 + clamp((height - 2.5) / 5, 0, 1) * 0.4
+  const size = Math.max(clamp(15 / frame.scale, 1, 3), lift)
   const quality = state.holding ? 1 : approachQuality(state)
 
   ctx.save()
@@ -58,15 +66,27 @@ export function drawLander(frame: DescentFrame, state: DescentState, hardBurn: b
   drawExhaust(frame, state, hardBurn, state.holding ? 0.32 : ship.throttle, bob, size)
   drawLegs(frame, view.legs, false)
 
-  // --- Warm ivory-and-brass pressure hull with crisp ink outline --------------
-  ctx.beginPath()
-  ctx.moveTo(0, -SHIP_RADIUS * 1.15)
-  ctx.quadraticCurveTo(HULL_HALF * 0.85, -SHIP_RADIUS * 0.72, HULL_HALF, SHIP_RADIUS * 0.32)
-  ctx.lineTo(HULL_HALF * 0.64, SHIP_RADIUS * 0.72)
-  ctx.lineTo(-HULL_HALF * 0.64, SHIP_RADIUS * 0.72)
-  ctx.lineTo(-HULL_HALF, SHIP_RADIUS * 0.32)
-  ctx.quadraticCurveTo(-HULL_HALF * 0.85, -SHIP_RADIUS * 0.72, 0, -SHIP_RADIUS * 1.15)
-  ctx.closePath()
+  // --- Warm ivory-and-brass pressure hull with a heavy ink keyline -----------
+  const traceHull = () => {
+    ctx.beginPath()
+    ctx.moveTo(0, -SHIP_RADIUS * 1.15)
+    ctx.quadraticCurveTo(HULL_HALF * 0.85, -SHIP_RADIUS * 0.72, HULL_HALF, SHIP_RADIUS * 0.32)
+    ctx.lineTo(HULL_HALF * 0.64, SHIP_RADIUS * 0.72)
+    ctx.lineTo(-HULL_HALF * 0.64, SHIP_RADIUS * 0.72)
+    ctx.lineTo(-HULL_HALF, SHIP_RADIUS * 0.32)
+    ctx.quadraticCurveTo(-HULL_HALF * 0.85, -SHIP_RADIUS * 0.72, 0, -SHIP_RADIUS * 1.15)
+    ctx.closePath()
+  }
+
+  // Off-register amber print behind the hull, like the poster's title.
+  ctx.save()
+  ctx.translate(0.13, 0.11)
+  traceHull()
+  ctx.fillStyle = css(PRINT_AMBER)
+  ctx.fill()
+  ctx.restore()
+
+  traceHull()
 
   const shell = ctx.createLinearGradient(-HULL_HALF, -SHIP_RADIUS, HULL_HALF, SHIP_RADIUS)
   shell.addColorStop(0, css(HULL))
@@ -85,7 +105,7 @@ export function drawLander(frame: DescentFrame, state: DescentState, hardBurn: b
   ctx.restore()
 
   ctx.strokeStyle = css(HULL_INK, 0.95)
-  ctx.lineWidth = 0.095
+  ctx.lineWidth = 0.13
   ctx.lineJoin = 'round'
   ctx.stroke()
 
@@ -172,7 +192,7 @@ export function drawLander(frame: DescentFrame, state: DescentState, hardBurn: b
 
   // Zoomed out, a thin warm ring keeps the drone instantly findable.
   if (frame.scale < 10) {
-    const radius = Math.max(15, 11 * size) / frame.scale
+    const radius = Math.max(15, 8.5 * size) / frame.scale
     const pulse = 0.55 + Math.sin(view.time * 3.2) * 0.2
     ctx.strokeStyle = css(LAMP, pulse)
     ctx.lineWidth = 1.6 / frame.scale
@@ -216,7 +236,16 @@ function drawVisor(
   }
 
   if (quality <= 0.33 && !state.holding) {
-    // Wide alert iris ring when coming in too hot or too tilted.
+    // Worried brows and a wide alert iris when coming in too hot or too tilted.
+    ctx.strokeStyle = css(HULL_INK, 0.95)
+    ctx.lineWidth = 0.08
+    ctx.lineCap = 'round'
+    ctx.beginPath()
+    ctx.moveTo(-0.36, cy - 0.36)
+    ctx.lineTo(-0.12, cy - 0.47)
+    ctx.moveTo(0.36, cy - 0.36)
+    ctx.lineTo(0.12, cy - 0.47)
+    ctx.stroke()
     ctx.strokeStyle = css(approachColour(0), 0.98)
     ctx.lineWidth = 0.075
     ctx.beginPath()

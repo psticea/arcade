@@ -8,6 +8,7 @@ import { hash2, hash3, fbm2 } from '../../../lib/noise.ts'
 import { css, shade, LAMP, EXHAUST, APPROACH_GOOD, TIER_8, type Rgb } from './palette.ts'
 import type { DescentFrame } from './frame.ts'
 import { plumeSprite, stampGlow } from './sprites.ts'
+import { drawBackdrop } from './backdrops.ts'
 
 /**
  * The cave.
@@ -109,10 +110,16 @@ export function drawParallax(frame: DescentFrame, art: CavernArt, terrain: Terra
     frame.viewBottom - frame.viewTop + 8,
   )
 
+  // The printed plate is the far distance; the procedural ridges become a
+  // thinner middle ground in front of it.
+  const printed = drawBackdrop(frame, terrain.biome)
+
   const first = Math.floor((frame.viewLeft - 10) / PARALLAX_STEP)
   const last = Math.ceil((frame.viewRight + 10) / PARALLAX_STEP)
 
-  for (let li = 0; li < art.layers.length; li++) {
+  ctx.save()
+  if (printed) ctx.globalAlpha = 0.5
+  for (let li = printed ? 1 : 0; li < art.layers.length; li++) {
     const layer = art.layers[li]!
     const drift = (1 - layer.depth) * 14
 
@@ -160,12 +167,13 @@ export function drawParallax(frame: DescentFrame, art: CavernArt, terrain: Terra
     ctx.fillStyle = shade(palette.haze, -0.32 + layer.depth * 0.34)
     ctx.fill()
   }
+  ctx.restore()
 
   // Atmospheric light shafts for every biome so deep vaults glow warmly instead of reading near-black.
-  drawBiomeShafts(frame, terrain)
+  drawBiomeShafts(frame, terrain, printed)
 }
 
-function drawBiomeShafts(frame: DescentFrame, terrain: Terrain): void {
+function drawBiomeShafts(frame: DescentFrame, terrain: Terrain, printed: boolean): void {
   const { ctx, light, palette, view } = frame
   const shafts = [
     { x: 18, w: 7, slant: 5 },
@@ -173,7 +181,7 @@ function drawBiomeShafts(frame: DescentFrame, terrain: Terrain): void {
     { x: 64, w: 6.5, slant: 5 },
   ]
   const isMagma = terrain.biome === 'magma'
-  const sceneAlpha = frame.coarse
+  const sceneAlpha = frame.coarse || printed
     ? 0
     : terrain.biome === 'grotto' ? 0.17 : terrain.biome === 'hollow' ? 0.14 : 0.13
   const lightAlpha = terrain.biome === 'grotto' ? 0.32 : 0.24

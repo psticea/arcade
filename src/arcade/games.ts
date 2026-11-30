@@ -44,10 +44,10 @@ export const GAMES: GameDefinition[] = [
       points: [
         'Slow, level landings pay the most.',
         'Pads pay ×1, ×3 or ×8. The ×8 hides in a narrow chasm.',
-        'A perfect landing raises your multiplier for the rest of the run.',
+        'A perfect landing raises your bonus for the rest of the run.',
       ],
-      watchOut: 'Hitting rock or a pad too fast, landing tilted, or running dry away from a pad.',
-      tip: 'Landings refuel you — less the deeper you go. Fuel, not rock, is what usually ends a run.',
+      watchOut: 'Hitting rock or a pad too fast, landing tilted, or running dry away from a pad. You carry one spare drone.',
+      tip: 'Hold THRUST early to brake, well before the pad. Landings refuel you — less the deeper you go.',
     },
     load: () => import('../games/descent/index.ts'),
   },

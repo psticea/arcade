@@ -16,6 +16,7 @@ import { drawLander } from './art/lander.ts'
 import {
   drawCallouts,
   drawDust,
+  drawFade,
   drawHaze,
   drawImpact,
   drawPadLabels,
@@ -29,6 +30,7 @@ import {
   type FastBloom,
 } from './art/post.ts'
 import type { DescentView } from './art/view.ts'
+import { OVERVIEW_FIT_H, OVERVIEW_FIT_PORTRAIT, OVERVIEW_FIT_WIDE } from './art/view.ts'
 
 export { createView, updateView, updateCamera, type Camera, type DescentView } from './art/view.ts'
 
@@ -45,6 +47,8 @@ export interface RenderOptions {
   sideControls: boolean
   /** Honour prefers-reduced-motion. */
   reducedMotion: boolean
+  /** Centre and radius of the on-screen THRUST button, for the braking coach. */
+  thrustButton: { x: number; y: number; radius: number } | undefined
 }
 
 interface Resources {
@@ -93,6 +97,7 @@ const frame: DescentFrame = {
   width: 0,
   height: 0,
   scale: 1,
+  overviewScale: 1,
   palette,
   view: undefined as unknown as DescentView,
   lightX: 0,
@@ -108,6 +113,8 @@ const frame: DescentFrame = {
   coarse: false,
   reducedMotion: false,
   drawLight: true,
+  touch: false,
+  thrustButton: undefined,
 }
 
 export function shotScale(
@@ -137,6 +144,8 @@ export function render(
 
   const usableHeight = Math.max(120, height - options.insetTop - options.insetBottom)
   const scale = shotScale(shot.fitW, shot.fitH, width, usableHeight)
+  const portrait = width < height * 0.85
+  const overviewScale = shotScale(portrait ? OVERVIEW_FIT_PORTRAIT : OVERVIEW_FIT_WIDE, OVERVIEW_FIT_H, width, usableHeight)
   camera.screenX = width / 2 + juice.shakeX
   camera.screenY = options.insetTop + usableHeight * shot.anchor + juice.shakeY
   camera.angle = shot.angle
@@ -167,6 +176,7 @@ export function render(
   frame.width = width
   frame.height = height
   frame.scale = scale
+  frame.overviewScale = overviewScale
   frame.view = view
   frame.lightX = state.ship.x
   frame.lightY = state.ship.y
@@ -177,6 +187,8 @@ export function render(
   frame.coarse = options.touch
   frame.reducedMotion = options.reducedMotion
   frame.drawLight = drawLight
+  frame.touch = options.touch
+  frame.thrustButton = options.thrustButton
 
   const cos = Math.cos(shot.angle)
   const sin = Math.sin(shot.angle)
@@ -219,9 +231,10 @@ export function render(
   bloom.composite(ctx, width, height, 1)
 
   drawVignette(frame, state.phase === 'flying' && !state.holding ? state.fuel : FUEL_CAPACITY)
+  drawImpact(frame, state)
   drawPadLabels(frame, state, camera)
   drawCallouts(frame, state, camera, options.touch)
-  drawImpact(frame, state)
+  drawFade(frame)
 }
 
 export function tiltDegrees(state: DescentState): number {

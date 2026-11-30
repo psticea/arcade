@@ -18,6 +18,8 @@ export interface DescentFrame {
   height: number
   /** Screen pixels per world unit. */
   scale: number
+  /** Screen pixels per world unit when the whole cave is framed, for parallax. */
+  overviewScale: number
   palette: CavernPalette
   view: DescentView
   /** World position of the drone's lamp, for distance-based edge lighting. */
@@ -41,6 +43,10 @@ export interface DescentFrame {
   reducedMotion: boolean
   /** False when the cached light map is reused unchanged this frame. */
   drawLight: boolean
+  /** Touch layout: prompts name the on-screen buttons instead of keys. */
+  touch: boolean
+  /** Centre and radius of the on-screen THRUST button, when there is one. */
+  thrustButton: { x: number; y: number; radius: number } | undefined
 }
 
 export interface WorldCamera {

@@ -215,6 +215,7 @@ export function GameHost({ game, modeId, onExit }: Props) {
   return (
     <div
       className="host"
+      data-game={game.id}
       data-touch={touch ? 'true' : undefined}
       data-pad={showsPad ? 'true' : undefined}
       style={{ ['--accent' as string]: game.accent }}
@@ -322,6 +323,12 @@ function Hud({ hud, gameName }: { hud: HudState; gameName: string }) {
           <div className="hud-block">
             <span className="hud-label">{hud.secondaryLabel}</span>
             <span className="hud-value">{hud.secondaryValue}</span>
+          </div>
+        )}
+        {hud.tertiaryLabel && (
+          <div className="hud-block">
+            <span className="hud-label">{hud.tertiaryLabel}</span>
+            <span className="hud-value">{hud.tertiaryValue}</span>
           </div>
         )}
       </div>

@@ -66,6 +66,13 @@ export const PERFECT_TILT = 0.10
 export const INTRO_DEPOT_SAFE_SPEED = 4.8
 export const INTRO_DEPOT_SAFE_TILT = 0.48
 
+/**
+ * Spare drones carried per run. The first wreck costs the drone, not the run:
+ * a spare is lowered into the same cave while fuel remains, so one misjudged
+ * drop teaches braking instead of sending a beginner back to the menu.
+ */
+export const SPARE_DRONES = 1
+
 export const BEACON_POINTS = 900
 export const BEACON_FUEL = 10
 export const BEACON_RADIUS = 1.4
@@ -276,6 +283,10 @@ export interface DescentState {
   /** Consecutive landings on the x1 depot; consecutive depot visits yield diminishing fuel. */
   depotStreak: number
   crash: CrashCause | undefined
+  /** Spare drones left to lower in after a wreck. */
+  spares: number
+  /** The drone now flying is a spare, launched after a wreck in this cavern. */
+  onSpare: boolean
   /** True when the tanks were already empty at the moment the run ended. */
   endedDry: boolean
   /** Seconds the drone has sat still on bare rock. */
@@ -296,6 +307,9 @@ export interface LandingResult {
   refuel: number
   /** Came down on an empty tank — a dead-stick landing. */
   onFumes: boolean
+  /** The pad's safe touchdown limits, so feedback can show how close it was. */
+  speedLimit: number
+  tiltLimit: number
 }
 
 /**
@@ -672,12 +686,38 @@ export function createState(rng: Rng, seed: number): DescentState {
     dryDepotsVisited: 0,
     depotStreak: 0,
     crash: undefined,
+    spares: SPARE_DRONES,
+    onSpare: false,
     endedDry: false,
     restingFor: 0,
     surveying: false,
     elapsed: 0,
     seed,
   }
+}
+
+/** A wrecked drone can be replaced while a spare and some fuel remain. */
+export function canDeploySpare(state: DescentState): boolean {
+  return state.phase === 'wrecked' && state.spares > 0 && state.fuel > 0
+}
+
+/**
+ * Lower a spare drone into the same cavern after a wreck. Score, fuel, run
+ * multiplier and the cave itself carry over; only the drone is new.
+ */
+export function deploySpare(state: DescentState, rng: Rng): boolean {
+  if (!canDeploySpare(state)) return false
+  state.spares -= 1
+  state.onSpare = true
+  state.ship = spawnShip(rng, state.terrain, state.cavern)
+  state.phase = 'flying'
+  state.holding = true
+  state.holdArmed = false
+  state.crash = undefined
+  state.endedDry = false
+  state.restingFor = 0
+  state.lastLanding = undefined
+  return true
 }
 
 /**
@@ -741,6 +781,7 @@ export function nextCavern(state: DescentState, rng: Rng): void {
   state.holdArmed = false
   state.restingFor = 0
   state.lastLanding = undefined
+  state.onSpare = false
 }
 
 export interface BeaconPickup {
@@ -940,6 +981,7 @@ export function groundUnderLegs(state: DescentState): number {
 
 function wreck(state: DescentState, events: DescentEvents, cause: CrashCause): void {
   const ship = state.ship
+  const pad = padUnderLegs(state)
   const result: LandingResult = {
     padMultiplier: 0,
     speed: Math.hypot(ship.vx, ship.vy),
@@ -949,6 +991,8 @@ function wreck(state: DescentState, events: DescentEvents, cause: CrashCause): v
     points: 0,
     refuel: 0,
     onFumes: state.fuel <= 0,
+    speedLimit: safeSpeedFor(state.cavern, pad),
+    tiltLimit: safeTiltFor(state.cavern, pad),
   }
   state.phase = 'wrecked'
   state.crash = cause
@@ -1050,6 +1094,8 @@ function land(state: DescentState, pad: Pad, speed: number, tilt: number, events
     points: 0,
     refuel: 0,
     onFumes: state.fuel <= 0,
+    speedLimit: maxSpeed,
+    tiltLimit: safeTiltFor(state.cavern, pad),
   }
 
   ship.vx = 0

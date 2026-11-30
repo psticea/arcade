@@ -25,6 +25,9 @@ export interface HudState {
   /** Optional third readout. */
   secondaryLabel?: string
   secondaryValue?: string
+  /** Optional fourth readout, e.g. spare lives. */
+  tertiaryLabel?: string
+  tertiaryValue?: string
   /** 0..1 resource bar, e.g. light or fuel. Omitted means no bar. */
   gauge?: number
   gaugeLabel?: string

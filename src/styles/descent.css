@@ -1,0 +1,198 @@
+/*
+ * DESCENT in play, printed like its poster.
+ *
+ * The lobby and briefing are a screen-print world: cream paper, condensed ink
+ * type, hard offset shadows in one spot colour. The cave itself is lit and
+ * moving, so everything laid over it — the readouts, the thumb controls, the
+ * pause tag — becomes a paper tag in the same inks, and a fine paper grain sits
+ * over the whole frame. Scoped to DESCENT, so the other cabinets keep their own
+ * chrome.
+ */
+
+.host[data-game='descent'] {
+  --tag-border: 2.5px solid var(--ink);
+}
+
+/* Paper grain over the cave: one static layer the compositor blends for free. */
+.host[data-game='descent']::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background-image: var(--grain);
+  background-size: 180px 180px;
+  mix-blend-mode: overlay;
+  opacity: 0.55;
+}
+
+/* ---------- readouts ---------- */
+
+.host[data-game='descent'] .hud {
+  padding: calc(env(safe-area-inset-top, 0px) + 10px) 12px 0;
+  gap: 10px;
+}
+
+.host[data-game='descent'][data-touch] .hud {
+  padding-right: 68px;
+}
+
+.host[data-game='descent'] .hud-block {
+  gap: 0;
+  padding: 3px 9px 5px;
+  background: var(--paper);
+  border: var(--tag-border);
+  box-shadow: 3px 3px 0 var(--accent);
+}
+
+.host[data-game='descent'] .hud-right {
+  gap: 8px;
+}
+
+.host[data-game='descent'] .hud-right .hud-block {
+  align-items: center;
+  min-width: 46px;
+}
+
+.host[data-game='descent'] .hud-label {
+  font-family: var(--font-poster);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  line-height: 1.25;
+  color: var(--ink-soft);
+  text-shadow: none;
+}
+
+.host[data-game='descent'] .hud-value {
+  font-family: var(--font-poster);
+  font-size: 24px;
+  font-weight: 900;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  color: var(--ink);
+}
+
+.host[data-game='descent'] .hud-score {
+  font-size: 30px;
+  color: var(--ink);
+  text-shadow: none;
+}
+
+.host[data-game='descent'] .hud-gauge {
+  top: calc(env(safe-area-inset-top, 0px) + 72px);
+  left: 12px;
+  width: 168px;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 9px;
+  background: var(--paper);
+  border: var(--tag-border);
+  box-shadow: 3px 3px 0 var(--accent);
+}
+
+.host[data-game='descent'] .gauge-track {
+  flex: 1;
+  height: 12px;
+  border-radius: 0;
+  background: var(--ink);
+}
+
+/* Fuel reads as cells, like the pips on each pad's card. */
+.host[data-game='descent'] .gauge-fill {
+  background: repeating-linear-gradient(
+    90deg,
+    var(--accent) 0 10px,
+    var(--ink) 10px 12px
+  );
+  box-shadow: none;
+}
+
+/* ---------- thumb controls ---------- */
+
+.host[data-game='descent'] .touch-controls button {
+  font-family: var(--font-poster);
+  font-weight: 900;
+  transition: transform 90ms ease, box-shadow 90ms ease;
+}
+
+.host[data-game='descent'] .touch-pause {
+  top: calc(env(safe-area-inset-top, 0px) + 10px);
+  right: 12px;
+  width: 46px;
+  height: 46px;
+  background: var(--paper);
+  border: var(--tag-border);
+  border-radius: 0;
+  box-shadow: 3px 3px 0 var(--accent);
+  color: var(--ink);
+  font-size: 15px;
+}
+
+.host[data-game='descent'] .touch-round {
+  background: var(--ink);
+  border: 3px solid var(--paper);
+  box-shadow: 4px 4px 0 var(--accent);
+  color: var(--paper);
+  font-size: 28px;
+  backdrop-filter: none;
+}
+
+.host[data-game='descent'] .touch-thrust {
+  background: var(--accent);
+  border: 3px solid var(--ink);
+  box-shadow: 5px 5px 0 var(--paper);
+  color: var(--ink);
+  font-size: 24px;
+  letter-spacing: 0.08em;
+  backdrop-filter: none;
+}
+
+.host[data-game='descent'] .touch-minor {
+  background: var(--ink);
+  border: 2.5px solid var(--paper);
+  box-shadow: 3px 3px 0 var(--accent);
+  color: var(--paper);
+  font-size: 18px;
+  letter-spacing: 0.12em;
+  backdrop-filter: none;
+}
+
+.host[data-game='descent'] .touch-minor.is-hot {
+  border-color: var(--accent);
+  color: var(--accent);
+  box-shadow: 3px 3px 0 var(--paper);
+}
+
+/* A press sinks the button onto its shadow, like the briefing's START. */
+.host[data-game='descent'] .touch-round:active,
+.host[data-game='descent'] .touch-minor:active {
+  transform: translate(3px, 3px);
+  box-shadow: 1px 1px 0 var(--accent);
+  background: #2c2c33;
+  color: var(--paper);
+}
+
+.host[data-game='descent'] .touch-thrust:active {
+  transform: translate(4px, 4px);
+  box-shadow: 1px 1px 0 var(--paper);
+  background: #ffc433;
+  color: var(--ink);
+}
+
+@media (max-width: 380px) {
+  .host[data-game='descent'] .hud-value { font-size: 21px; }
+  .host[data-game='descent'] .hud-score { font-size: 26px; }
+  .host[data-game='descent'] .hud-right { gap: 6px; }
+  .host[data-game='descent'] .hud-right .hud-block { min-width: 40px; padding: 3px 6px 5px; }
+  .host[data-game='descent'] .hud-gauge { top: calc(env(safe-area-inset-top, 0px) + 66px); width: 148px; }
+}
+
+@media (min-width: 1200px) and (pointer: fine) {
+  .host[data-game='descent'] .hud { padding: 20px 26px 0; }
+  .host[data-game='descent'] .hud-value { font-size: 30px; }
+  .host[data-game='descent'] .hud-score { font-size: 40px; }
+  .host[data-game='descent'] .hud-label { font-size: 14px; }
+  .host[data-game='descent'] .hud-gauge { top: 104px; left: 26px; width: 220px; }
+}

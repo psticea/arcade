@@ -58,18 +58,32 @@ speed, so holding THRUST alone only ever scrapes the roof; a HARD BURN has no li
 Three pads per cavern, in any order: ×1 wide, ×3 medium, ×8 narrow and sunk in a
 chasm between spires. The ×1 is a fuel depot and gives back about twice the fuel
 of the ×8, so the right pad depends on the tank and on where you are. Both feet
-must be on the deck. A **perfect landing** adds +1 to a permanent run multiplier
+must be on the deck. A **perfect landing** adds +1 to a permanent run bonus
 applied to every later landing, so one good touchdown compounds for the rest of
 the run.
 
-Only hard contact ends a run: hitting anything faster than the safe speed,
+Only hard contact wrecks the drone: hitting anything faster than the safe speed,
 touching down on a pad leaning too far, or hard-burning up into the roof. A
-slow touch on bare rock just bumps, and you can lift off again. Fuel is the run's
+slow touch on bare rock just bumps, and you can lift off again. Each run carries
+**one spare drone**: after the first wreck, while fuel remains, a spare is lowered
+into the same cave with the score, fuel and bonus intact, so one misjudged drop
+teaches braking instead of ending the run. Fuel is the run's
 clock — landings return some of it, less the deeper you go, and even a pilot who
 lands only on depots runs the tank down within about ten caverns. Run dry and the
 engine dies: glide onto a pad and you are refuelled; come to rest anywhere else
 and you are stranded. When a run ends, the wreck plays out for a beat before the
 score screen.
+
+Every touchdown prints a card with two meters — SPEED and LEVEL — marking where
+the landing fell against the green PERFECT zone and the pad's safe limit, so a
+firm landing shows exactly how much slower would have counted. In the first
+caves a ring around THRUST says TAP while the drone waits, and HOLD when it is
+falling too fast with the engine off.
+
+The look is the poster's: each biome has a printed backdrop plate (layered
+paper-cut ledges, grain, beams from the roof) behind the procedural rock, and
+every readout, pad tag, legend card and thumb button is a cream paper tag with
+condensed ink type and a hard offset shadow, under a fine paper grain.
 
 Modes: **EXPEDITION**, and **DAILY** (everyone flies the same caverns).
 
@@ -163,7 +177,7 @@ Modes: **DESCENT**, and **DAILY** (everyone descends the same cathedral).
 npm install
 npm run dev      # http://localhost:5173/arcade/
 npm run build    # typecheck + production build
-npm test         # 224 tests
+npm test         # 229 tests
 ```
 
 Deployed to GitHub Pages from `main` (see `.github/workflows/deploy.yml`), which
@@ -245,7 +259,7 @@ Shared foundations, all decided by measurement rather than taste:
 
 ## Tests
 
-224 tests. The game rules run as pure simulations in Node; the touch controls and
+229 tests. The game rules run as pure simulations in Node; the touch controls and
 initials entry run under jsdom.
 
 Beyond the usual unit coverage, several tests exist to catch the failures that
