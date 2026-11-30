@@ -29,17 +29,15 @@ export const GAMES: GameDefinition[] = [
       { id: 'standard', name: 'EXPEDITION', description: 'One fuel tank. Land as deep as you dare.' },
       { id: 'daily', name: 'DAILY', description: "Today's caves, the same for everyone." },
     ],
-    touchKeys: ['left', 'right', 'up', 'down', 'space'],
-    actionLabel: 'BURN',
+    touchKeys: ['left', 'right', 'up'],
+    actionLabel: 'THRUST',
     touchLayout: 'split',
-    touchLabels: { primary: 'THRUST', secondary: 'BURN', tertiary: 'SURVEY' },
+    touchLabels: { primary: 'THRUST' },
     briefing: {
       goal: 'Fly your drone down and land gently on a glowing pad. Every landing takes you one cave deeper.',
       controls: [
         { keys: '← → / drag', touchKeys: '◀ ▶', action: 'Tilt the drone', hold: true },
-        { keys: '↑ / click', touchKeys: 'THRUST', action: 'Engine — uses fuel', hold: true },
-        { keys: 'SPACE', touchKeys: 'BURN', action: 'Big burn — uses triple fuel', hold: true },
-        { keys: '↓', touchKeys: 'SURVEY', action: 'See the whole cave — time stops', hold: true },
+        { keys: '↑ / click', touchKeys: 'THRUST', action: 'Engine — slows your fall, uses fuel', hold: true },
       ],
       points: [
         'Slow, level landings pay the most.',

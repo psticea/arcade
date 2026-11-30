@@ -32,7 +32,7 @@ function autopilot(state: DescentState, targetMultiplier: number, aimError = 0):
   const ship = state.ship
   const pad = state.terrain.pads.find((p) => p.multiplier === targetMultiplier)
   const input: DescentInput = {
-    rotateLeft: false, rotateRight: false, thrust: false, survey: false, hardBurn: false,
+    rotateLeft: false, rotateRight: false, thrust: false,
   }
   if (!pad) return input
 
@@ -134,7 +134,7 @@ describe('DESCENT playability', () => {
       const rng = createRng(seed)
       const state = released(createState(rng, seed))
       const idle: DescentInput = {
-        rotateLeft: false, rotateRight: false, thrust: false, survey: false, hardBurn: false,
+        rotateLeft: false, rotateRight: false, thrust: false,
       }
       for (let i = 0; i < Math.round(30 / DT) && state.phase === 'flying'; i++) {
         step(state, idle, DT, rng)
@@ -173,7 +173,7 @@ describe('DESCENT playability', () => {
 function efficientPilot(state: DescentState, multiplier: number, aim: number): DescentInput {
   const ship = state.ship
   const input: DescentInput = {
-    rotateLeft: false, rotateRight: false, thrust: false, survey: false, hardBurn: false,
+    rotateLeft: false, rotateRight: false, thrust: false,
   }
   const pad = state.terrain.pads.find((p) => p.multiplier === multiplier)
   if (!pad) return input
@@ -277,7 +277,7 @@ describe('DESCENT fuel clock', () => {
 
   it('ramps difficulty smoothly across caverns 1-3 without a cliff, and cavern 2 needs steering', () => {
     const idle: DescentInput = {
-      rotateLeft: false, rotateRight: false, thrust: false, survey: false, hardBurn: false,
+      rotateLeft: false, rotateRight: false, thrust: false,
     }
     const noviceLands = (depth: number, seeds = 40) => {
       let landed = 0
@@ -350,7 +350,7 @@ describe('DESCENT fuel clock', () => {
 
   it('welcomes beginners on Cavern 1 while escalating so random play fails deeper down', () => {
     const idle: DescentInput = {
-      rotateLeft: false, rotateRight: false, thrust: false, survey: false, hardBurn: false,
+      rotateLeft: false, rotateRight: false, thrust: false,
     }
     let tapLands = 0
     let randomC0Lands = 0
@@ -382,8 +382,6 @@ describe('DESCENT fuel clock', () => {
               rotateLeft: bot.chance(0.18),
               rotateRight: bot.chance(0.18),
               thrust: bot.chance(0.42),
-              survey: false,
-              hardBurn: false,
             }
           }
           step(st, cur, DT, rng)

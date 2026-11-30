@@ -90,7 +90,6 @@ export interface MouseDragIndicator {
   curX: number
   curY: number
   steer: -1 | 0 | 1
-  hardBurn: boolean
 }
 
 /** A piece of hull thrown clear by a wreck. */
@@ -169,14 +168,13 @@ export function createView(rng: Rng, state: DescentState): DescentView {
     wreckedFor: 0,
     landedFor: 0,
     fade: 1,
-    mouseDrag: { active: false, anchorX: 0, anchorY: 0, curX: 0, curY: 0, steer: 0, hardBurn: false },
+    mouseDrag: { active: false, anchorX: 0, anchorY: 0, curX: 0, curY: 0, steer: 0 },
     rng,
   }
 }
 
 export interface ViewSignals {
   thrusting: boolean
-  hardBurn: boolean
   groundEffect: number
   scraped: boolean
   /** Closing speed of a survivable rock bump, 0 if none. */
@@ -406,7 +404,7 @@ function updateDust(
     view.sinceDust = 0
     const ground = terrainHeightAt(state.terrain, ship.x)
     const spread = 1 + signals.groundEffect * 2.5
-    const count = signals.hardBurn ? 3 : 2
+    const count = 2
     for (let i = 0; i < count; i++) {
       const mote = view.dust[view.dustCursor]
       view.dustCursor = (view.dustCursor + 1) % view.dust.length
@@ -419,7 +417,7 @@ function updateDust(
       mote.maxLife = view.rng.range(0.35, 1.1)
       mote.life = mote.maxLife
       mote.size = view.rng.range(0.06, 0.22)
-      mote.heat = signals.hardBurn ? 1 : 0
+      mote.heat = 0
     }
   }
 
@@ -469,10 +467,10 @@ export function updateCamera(
   dt: number,
   portrait = false,
 ): void {
-  const wide = state.holding || state.surveying
+  const wide = state.holding
   camera.angle = damp(camera.angle, wide ? 0 : -state.ship.angle * 0.12, 6, dt)
 
-  const pull = state.surveying ? 8 : 4
+  const pull = 4
   if (wide) {
     frameOverview(overview, portrait)
     camera.fitW = damp(camera.fitW, overview.fitW, pull, dt)

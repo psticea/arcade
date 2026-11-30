@@ -29,7 +29,7 @@ const END_BEAT = 1.35
 const SPARE_BEAT = 1.5
 
 const QUIET: ViewSignals = {
-  thrusting: false, hardBurn: false, groundEffect: 0, scraped: false,
+  thrusting: false, groundEffect: 0, scraped: false,
   bumped: 0, landed: false, wrecked: false, transition: 0,
 }
 
@@ -71,7 +71,7 @@ export function summaryFor(state: DescentState): string {
 
   switch (state.crash) {
     case 'roof':
-      return 'Hit the roof too fast. Ease off HARD BURN near stalactites.'
+      return 'Hit the roof too fast. Let go of THRUST before the stalactites.'
     case 'tilted':
       return 'Landed leaning too far. Let go of steer a beat before touchdown.'
     default: {
@@ -84,7 +84,7 @@ export function summaryFor(state: DescentState): string {
       }
       return state.landings === 0
         ? 'Hit bare rock too fast. Tap THRUST to soften the drop onto the glowing ×1 pad.'
-        : 'Hit rock too fast. Hold SURVEY to stop time and plan your approach.'
+        : 'Hit rock too fast. Hold THRUST earlier to brake before the rock.'
     }
   }
 }
@@ -106,18 +106,15 @@ const descent: GameModule = {
     let finished = false
     let transition = 0
     let endingFor = 0
-    let hardBurn = false
     let thrustDrone: DroneHandle | undefined
     let beepTimer = 0
     let sinceScrape = 1
     let lowFuelWarned = 0
 
-    // Desktop mouse controls (click-and-drag to thrust and steer; right-click to survey).
+    // Desktop mouse controls: click and hold to thrust, drag sideways to steer.
     // Strictly mouse-only so phone touch buttons keep their dedicated split layout.
     const mouse = {
       down: false,
-      rightDown: false,
-      shift: false,
       anchorX: 0,
       anchorY: 0,
       curX: 0,
@@ -138,27 +135,18 @@ const descent: GameModule = {
       view.mouseDrag.curX = mouse.curX
       view.mouseDrag.curY = mouse.curY
       view.mouseDrag.steer = mouse.steer
-      view.mouseDrag.hardBurn = mouse.down && mouse.shift
     }
 
     const releaseMouse = () => {
       mouse.down = false
-      mouse.rightDown = false
-      mouse.shift = false
       mouse.steer = 0
       view.mouseDrag.active = false
     }
 
     const onPointerDown = (e: PointerEvent) => {
-      if (e.pointerType !== 'mouse') return
-      if (e.button === 2) {
-        mouse.rightDown = true
-        return
-      }
-      if (e.button !== 0) return
+      if (e.pointerType !== 'mouse' || e.button !== 0) return
       const rect = canvas.getBoundingClientRect()
       mouse.down = true
-      mouse.shift = e.shiftKey
       mouse.anchorX = e.clientX - rect.left
       mouse.anchorY = e.clientY - rect.top
       updateMouseSteer(e.clientX, e.clientY)
@@ -167,16 +155,11 @@ const descent: GameModule = {
 
     const onPointerMove = (e: PointerEvent) => {
       if (e.pointerType !== 'mouse' || !mouse.down) return
-      mouse.shift = e.shiftKey
       updateMouseSteer(e.clientX, e.clientY)
     }
 
     const onPointerUp = (e: PointerEvent) => {
-      if (e.pointerType !== 'mouse') return
-      if (e.button === 2) {
-        mouse.rightDown = false
-        return
-      }
+      if (e.pointerType !== 'mouse' || e.button !== 0) return
       releaseMouse()
     }
 
@@ -194,7 +177,6 @@ const descent: GameModule = {
     const isPortrait = () => size.width < size.height * 0.85
     const motionQuery = window.matchMedia?.('(prefers-reduced-motion: reduce)')
     const renderOptions: RenderOptions = {
-      hardBurn: false,
       touch,
       insetTop: 0,
       insetBottom: 0,
@@ -207,7 +189,7 @@ const descent: GameModule = {
       renderOptions.reducedMotion = e.matches
     }
     motionQuery?.addEventListener?.('change', onMotionChange)
-    const CONTROLS_FALLBACK = 268
+    const CONTROLS_FALLBACK = 120
     const controlsInset = (): number => {
       const stack = canvas.parentElement?.querySelector('.touch-power')
       if (!stack) return CONTROLS_FALLBACK
@@ -229,7 +211,7 @@ const descent: GameModule = {
     const layout = () => {
       const compact = size.width <= 560
       const shortLandscape = size.height <= 460 && size.width > size.height
-      renderOptions.insetTop = shortLandscape ? 56 : compact ? 96 : 104
+      renderOptions.insetTop = shortLandscape ? 64 : compact ? 66 : 84
       renderOptions.insetBottom = shortLandscape ? 20 : touch ? controlsInset() : 12
       renderOptions.lampBoost = touch || compact ? 1.3 : 1.1
       renderOptions.sideControls = touch && shortLandscape
@@ -248,14 +230,18 @@ const descent: GameModule = {
     window.addEventListener('resize', onResize)
 
     const emitHud = () => {
+      // One slim strip: always score, fuel and cave; the bonus only once a
+      // perfect landing has earned one, and the spare only while it is there.
+      const bonus = state.runMultiplier > 1
+      const spare = state.spares > 0
       emitter.emit('hud', {
         score: state.score,
-        primaryLabel: 'BONUS',
-        primaryValue: `×${state.runMultiplier}`,
-        secondaryLabel: 'CAVE',
-        secondaryValue: String(state.cavern + 1),
-        tertiaryLabel: 'SPARE',
-        tertiaryValue: String(state.spares),
+        primaryLabel: 'CAVE',
+        primaryValue: String(state.cavern + 1),
+        secondaryLabel: bonus ? 'BONUS' : undefined,
+        secondaryValue: bonus ? `×${state.runMultiplier}` : undefined,
+        tertiaryLabel: spare ? 'SPARE' : undefined,
+        tertiaryValue: spare ? String(state.spares) : undefined,
         gauge: state.fuel / FUEL_CAPACITY,
         gaugeLabel: 'FUEL',
       })
@@ -287,7 +273,7 @@ const descent: GameModule = {
 
     /** Radar-altimeter pips over a pad: faster as it nears, pitched by approach. */
     const altimeter = (dt: number) => {
-      if (state.holding || state.surveying || !padAt(state.terrain, state.ship.x)) {
+      if (state.holding || !padAt(state.terrain, state.ship.x)) {
         beepTimer = 0
         return
       }
@@ -371,13 +357,10 @@ const descent: GameModule = {
           return
         }
 
-        hardBurn = input.state.space || (mouse.down && mouse.shift)
         const events = step(state, {
           rotateLeft: input.state.left || input.pressed('left') || (mouse.down && mouse.steer < 0),
           rotateRight: input.state.right || input.pressed('right') || (mouse.down && mouse.steer > 0),
-          thrust: input.state.up || input.pressed('up') || (mouse.down && !mouse.shift),
-          survey: input.state.down || mouse.rightDown,
-          hardBurn,
+          thrust: input.state.up || input.pressed('up') || mouse.down,
         }, dt, rng)
 
         if (events.released) {
@@ -393,9 +376,8 @@ const descent: GameModule = {
 
         if (events.thrusting) {
           if (!thrustDrone) thrustDrone = audio.drone(70, 0.05)
-          thrustDrone?.setFrequency(hardBurn ? 130 : 78)
-          thrustDrone?.setVolume(hardBurn ? 0.1 : 0.05)
-          if (hardBurn) juice.addTrauma(dt * 0.9)
+          thrustDrone?.setFrequency(78)
+          thrustDrone?.setVolume(0.05)
         } else {
           thrustDrone?.setVolume(0)
         }
@@ -461,7 +443,6 @@ const descent: GameModule = {
 
         updateView(view, state, {
           thrusting: events.thrusting === true,
-          hardBurn,
           groundEffect: events.groundEffect ?? 0,
           scraped: events.scraped === true,
           bumped: events.bumped ?? 0,
@@ -477,7 +458,6 @@ const descent: GameModule = {
         emitHud()
       },
       render() {
-        renderOptions.hardBurn = hardBurn && state.phase === 'flying'
         render(ctx, state, view, juice, size.width, size.height, renderOptions)
       },
     })

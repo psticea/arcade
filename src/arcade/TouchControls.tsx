@@ -24,8 +24,16 @@ export function TouchControls({ keys, actionLabel, tapAnywhere, layout, labels, 
   // Which key each finger is holding. Tracking per pointer is what makes two
   // thumbs work: lifting one must release only its own key, never the other's.
   const pointersRef = useRef(new Map<number, ArcadeKey>())
+  // The button each finger is on, so it can show it is held: `:active` does not
+  // fire once pointerdown is cancelled, which a held game button must do.
+  const buttonsRef = useRef(new Map<number, HTMLElement>())
 
   const releasePointer = useCallback((pointerId: number) => {
+    const button = buttonsRef.current.get(pointerId)
+    if (button) {
+      buttonsRef.current.delete(pointerId)
+      if (![...buttonsRef.current.values()].includes(button)) delete button.dataset.held
+    }
     const pointers = pointersRef.current
     const key = pointers.get(pointerId)
     if (key === undefined) return
@@ -60,6 +68,9 @@ export function TouchControls({ keys, actionLabel, tapAnywhere, layout, labels, 
       // (BALLAST's two-thumb double flip), so re-arm the edge.
       if ([...pointers.values()].includes(key)) releaseKey(key)
       pointers.set(event.pointerId, key)
+      const button = event.currentTarget as HTMLElement
+      buttonsRef.current.set(event.pointerId, button)
+      button.dataset.held = 'true'
       holdKey(key)
     },
     onPointerUp: (event: React.PointerEvent) => {

@@ -32,7 +32,6 @@ export const LEG_SPREAD = 0.72
 export const GRAVITY = 2.7
 export const THRUST_ACCEL = 8.4
 export const THRUST_RAMP = 0.14
-export const HARD_BURN_MULTIPLIER = 2.2
 /** Gentle lateral air drag inside the cave so letting go of steer settles sideways drift. */
 export const LATERAL_DRAG = 0.14
 
@@ -55,7 +54,6 @@ export const MAX_TILT = 1.2
 
 export const FUEL_CAPACITY = 100
 export const THRUST_BURN_RATE = 4.9
-export const HARD_BURN_RATE = 14.7
 
 export const MAX_SAFE_SPEED = 3.4
 export const MAX_SAFE_TILT = 0.36
@@ -138,11 +136,10 @@ export const CEILING_SAFE_SPEED = 4
  * The main engine's climb governor. On THRUST alone the drone never rises
  * faster than this, which is below CEILING_SAFE_SPEED: a new pilot who holds
  * the big button and forgets to let go scrapes along the roof instead of
- * dying on it. Only a HARD BURN can drive the drone up into rock hard enough
- * to break it — the roof is a threat you choose, not one you stumble into.
+ * dying on it.
  */
 export const MAX_CLIMB = 3
-/** How quickly the governor bleeds off a climb left over from a hard burn. */
+/** How quickly the governor bleeds off any climb above MAX_CLIMB, e.g. from an updraft. */
 export const GOVERNOR_BRAKE = 14
 /** How far below the roof each cavern starts, and how fast it drops when let go. */
 export const SPAWN_DEPTH = 5
@@ -242,8 +239,6 @@ export interface DescentInput {
   rotateLeft: boolean
   rotateRight: boolean
   thrust: boolean
-  survey: boolean
-  hardBurn: boolean
 }
 
 export type DescentPhase = 'flying' | 'landed' | 'wrecked' | 'stranded'
@@ -291,7 +286,6 @@ export interface DescentState {
   endedDry: boolean
   /** Seconds the drone has sat still on bare rock. */
   restingFor: number
-  surveying: boolean
   elapsed: number
   seed: number
 }
@@ -690,7 +684,6 @@ export function createState(rng: Rng, seed: number): DescentState {
     onSpare: false,
     endedDry: false,
     restingFor: 0,
-    surveying: false,
     elapsed: 0,
     seed,
   }
@@ -821,12 +814,11 @@ export function step(
   const events: DescentEvents = {}
   if (state.phase !== 'flying') return events
 
-  state.surveying = input.survey
   const ship = state.ship
   const steer = (input.rotateRight ? 1 : 0) - (input.rotateLeft ? 1 : 0)
 
   if (state.holding) {
-    const touching = steer !== 0 || input.thrust || input.hardBurn
+    const touching = steer !== 0 || input.thrust
     if (!touching) state.holdArmed = true
     if (!touching || !state.holdArmed) return events
     state.holding = false
@@ -835,11 +827,6 @@ export function step(
     // holds THRUST first brakes the drop instead of rocketing into the roof.
     ship.vy = RELEASE_DROP
   }
-
-  // SURVEY stops the clock. It is a planning tool, and on a phone it sits under
-  // the same thumb as THRUST, so a survey that let the drone keep falling was a
-  // survey nobody could afford to use.
-  if (input.survey) return events
 
   state.elapsed += dt
 
@@ -854,9 +841,8 @@ export function step(
     ship.angularVelocity = 0
   }
 
-  const wantsThrust = input.thrust || input.hardBurn
   const hasFuel = state.fuel > 0
-  const target = !hasFuel ? 0 : input.hardBurn ? 1 : input.thrust ? 1 : 0
+  const target = hasFuel && input.thrust ? 1 : 0
 
   // Power ramps in rather than snapping, so a tap is a nudge not a jolt.
   if (target > ship.throttle) {
@@ -871,12 +857,12 @@ export function step(
   const proximity = clamp(1 - altitude(state) / GROUND_EFFECT_HEIGHT, 0, 1)
   events.groundEffect = proximity
 
-  if (wantsThrust && hasFuel && ship.throttle > 0) {
+  if (input.thrust && hasFuel && ship.throttle > 0) {
     const cushion = 1 + GROUND_EFFECT_BOOST * proximity
-    const power = THRUST_ACCEL * ship.throttle * (input.hardBurn ? HARD_BURN_MULTIPLIER : 1) * cushion
+    const power = THRUST_ACCEL * ship.throttle * cushion
     ship.vx += Math.sin(ship.angle) * power * dt
     ship.vy -= Math.cos(ship.angle) * power * dt
-    const burn = (input.hardBurn ? HARD_BURN_RATE : THRUST_BURN_RATE) * ship.throttle * dt
+    const burn = THRUST_BURN_RATE * ship.throttle * dt
     state.fuel = Math.max(0, state.fuel - burn)
     events.thrusting = true
     if (state.fuel === 0) events.outOfFuel = true
@@ -910,7 +896,7 @@ export function step(
 
   ship.vy += GRAVITY * dt
   ship.vx *= Math.exp(-LATERAL_DRAG * dt)
-  if (!input.hardBurn && ship.vy < -MAX_CLIMB) {
+  if (ship.vy < -MAX_CLIMB) {
     ship.vy = Math.min(-MAX_CLIMB, ship.vy + GOVERNOR_BRAKE * dt)
   }
   ship.x += ship.vx * dt

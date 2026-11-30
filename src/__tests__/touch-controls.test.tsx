@@ -42,6 +42,26 @@ describe('TouchControls multi-touch', () => {
     expect(log.at(-1)).toBe('keyup:ArrowUp')
   })
 
+  it('marks a button as held while a finger is on it, even with two thumbs down', () => {
+    render(
+      <TouchControls keys={['left', 'right', 'up']} actionLabel="THRUST" layout="split" onPause={() => {}} />,
+    )
+    const thrust = screen.getByText('THRUST')
+    const left = screen.getByText('◀')
+
+    fireEvent(thrust, pointer('pointerdown', 1))
+    fireEvent(left, pointer('pointerdown', 2))
+    expect(thrust.dataset.held).toBe('true')
+    expect(left.dataset.held).toBe('true')
+
+    fireEvent(left, pointer('pointerup', 2))
+    expect(left.dataset.held).toBeUndefined()
+    expect(thrust.dataset.held).toBe('true')
+
+    fireEvent(window, pointer('pointerup', 1))
+    expect(thrust.dataset.held).toBeUndefined()
+  })
+
   it('a second finger on a held key is a fresh press, and the key stays down until both lift', () => {
     render(<TouchControls keys={['space']} actionLabel="FLIP" tapAnywhere onPause={() => {}} />)
     const surface = screen.getByText('TAP ANYWHERE TO FLIP')

@@ -10,7 +10,7 @@ SPACE does, is different in every cabinet.
 
 | Cabinet | Arrows mean | SPACE | Ancestry |
 | --- | --- | --- | --- |
-| **DESCENT** | Rotate · thrust · survey | HARD BURN | Lunar Lander |
+| **DESCENT** | Tilt · thrust | *(unused)* | Lunar Lander |
 | **CLEAVE** | Move · step off the land to draw | SURGE (hold) | Qix |
 | **WADDLE** | Hop one square | FLAP two squares over danger | Frogger |
 | **BALLAST** | *(unused — this one needs no arrows)* | FLIP gravity | Gravity-flip descent |
@@ -35,7 +35,7 @@ the decision the game turns on.
 
 Each cavern opens on the whole cave with the drone holding station at the top;
 it drops on the first fresh press of a control (keyboard, touch, or desktop
-click-and-drag to thrust and steer, right-click to survey), and a legend under
+click-and-drag to thrust and steer), and a legend under
 the cave spells out each pad's worth and live fuel supply for *this* cavern.
 Caverns 1–4 ease pilots in progressively — Cavern 1 opens directly above an
 extra-wide ×1 depot in the Sunlit Grotto, Cavern 2 nudges the drop just past
@@ -47,13 +47,15 @@ depot visits return diminishing fuel — so the best pad always depends on
 reading *this* cave and your tank, never a rote pattern. Deeper caverns also
 introduce tapered thermal updraft plumes for free lift and floating survey
 cores (+900 × run mult, +10 fuel). In flight the camera follows the drone,
-zoomed by altitude and banked only slightly, and SURVEY pulls back to the whole
-cave again *and stops time* while held, so planning never costs altitude.
+zoomed by altitude and banked only slightly; the hold at the top of each cave
+is the moment to read the whole cave and plan.
 
 Steering is rate-controlled: holding ◀/▶ leans the drone and letting go stops the
 turn, after which a gyro eases it back to level. The lean is capped, so a held
 thumb cannot flip it. The main engine's climb is governed below the roof's breaking
-speed, so holding THRUST alone only ever scrapes the roof; a HARD BURN has no limit.
+speed, so holding THRUST only ever scrapes the roof. There is one engine and one
+way to use it: THRUST. An earlier HARD BURN and a time-stopping SURVEY were cut —
+they were two more buttons for jobs THRUST and the opening hold already do.
 
 Three pads per cavern, in any order: ×1 wide, ×3 medium, ×8 narrow and sunk in a
 chasm between spires. The ×1 is a fuel depot and gives back about twice the fuel
@@ -63,7 +65,7 @@ applied to every later landing, so one good touchdown compounds for the rest of
 the run.
 
 Only hard contact wrecks the drone: hitting anything faster than the safe speed,
-touching down on a pad leaning too far, or hard-burning up into the roof. A
+or touching down on a pad leaning too far. A
 slow touch on bare rock just bumps, and you can lift off again. Each run carries
 **one spare drone**: after the first wreck, while fuel remains, a spare is lowered
 into the same cave with the score, fuel and bonus intact, so one misjudged drop
@@ -177,7 +179,7 @@ Modes: **DESCENT**, and **DAILY** (everyone descends the same cathedral).
 npm install
 npm run dev      # http://localhost:5173/arcade/
 npm run build    # typecheck + production build
-npm test         # 229 tests
+npm test         # 227 tests
 ```
 
 Deployed to GitHub Pages from `main` (see `.github/workflows/deploy.yml`), which
@@ -192,17 +194,22 @@ is a real button that opens it, modes are tappable, and there is an explicit
 **PLAY** button rather than a second tap on the selected game, which nobody
 could discover. In a game, an
 on-screen pad appears: a d-pad, an action button labelled with that game's verb
-(SURGE, FLAP, BURN, PHASE), and a pause button. BALLAST needs only one input,
+(SURGE, FLAP), and a pause button. BALLAST needs only one input,
 so the whole screen is its tap target.
 
 DESCENT uses a **split** layout instead of a cross: steering under the
 left thumb, power under the right. It is sized from where thumbs actually rest
 rather than from a grid — the bottom corners are reachable one-handed on a 390 px
 phone and the middle of the bottom edge is not — so every control clears 44 px
-comfortably and the primary verb is a 120 px target hard in the corner. The big
+comfortably and the primary verb is the largest target, hard in the corner. The big
 button is whichever key the game holds most: `↑` for a lander's thrust, SPACE for
-a game without one, so a three-verb game still gets a proper primary rather than
-leaving the corner empty.
+a game without one.
+
+In DESCENT the chrome is deliberately quiet, because the cave is the game: three
+translucent discs of one family (◀ ▶ and an 88 px THRUST) and a single slim paper
+strip across the top — score, a full-width fuel bar and the cave number, with the
+bonus and spare appearing only when they matter. A held button shows it is held
+from a `data-held` marker rather than `:active`, which sticks on some phones.
 
 The pad works by dispatching the same keyboard events a physical key would, so
 the games, the pause handler, the menus and the initials entry need no touch
@@ -259,7 +266,7 @@ Shared foundations, all decided by measurement rather than taste:
 
 ## Tests
 
-229 tests. The game rules run as pure simulations in Node; the touch controls and
+227 tests. The game rules run as pure simulations in Node; the touch controls and
 initials entry run under jsdom.
 
 Beyond the usual unit coverage, several tests exist to catch the failures that

@@ -364,7 +364,7 @@ function drawPadLegend(
 /**
  * Screen-space callouts, all printed as paper tags: the cave banner while
  * holding, the touchdown card with its speed and level meters, pickups, the
- * survey and dry-tank notices, the spare-drone notice and the braking coach.
+ * dry-tank notice, the spare-drone notice and the braking coach.
  */
 export function drawCallouts(
   frame: DescentFrame,
@@ -415,15 +415,6 @@ export function drawCallouts(
     tracking(ctx, 0)
 
     drawPadLegend(frame, state, camera, rect)
-  }
-
-  if (state.surveying && !state.holding && state.phase === 'flying') {
-    printTag(ctx, cx, rect.top + 26, small ? 236 : 270, 34)
-    tracking(ctx, 1)
-    posterFont(ctx, small ? 19 : 21, 800)
-    ctx.fillStyle = css(INK)
-    ctx.fillText('SURVEY · TIME STOPPED', cx, rect.top + 27)
-    tracking(ctx, 0)
   }
 
   if (state.phase === 'flying' && !state.holding && state.fuel <= 0) {
@@ -503,7 +494,7 @@ export function drawCallouts(
   if (!touch && view.mouseDrag.active && state.phase === 'flying') {
     const md = view.mouseDrag
     ctx.save()
-    ctx.strokeStyle = css(md.hardBurn ? EXHAUST_HARD : LAMP, 0.45)
+    ctx.strokeStyle = css(LAMP, 0.45)
     ctx.lineWidth = 1.5
     ctx.beginPath()
     ctx.arc(md.anchorX, md.anchorY, 18, 0, Math.PI * 2)
@@ -630,7 +621,7 @@ function drawMeter(
  * pilot has landed twice.
  */
 function drawThrustCoach(frame: DescentFrame, state: DescentState, touch: boolean): void {
-  if (state.phase !== 'flying' || state.surveying) return
+  if (state.phase !== 'flying') return
   const { ctx, view } = frame
   const ship = state.ship
   let mode: 'tap' | 'hold' | undefined

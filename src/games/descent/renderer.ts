@@ -35,7 +35,6 @@ import { OVERVIEW_FIT_H, OVERVIEW_FIT_PORTRAIT, OVERVIEW_FIT_WIDE } from './art/
 export { createView, updateView, updateCamera, type Camera, type DescentView } from './art/view.ts'
 
 export interface RenderOptions {
-  hardBurn: boolean
   /** Touch layout: prompts name the on-screen button instead of a key. */
   touch: boolean
   /** Pixels covered by the HUD at the top and the thumb controls at the bottom. */
@@ -154,13 +153,13 @@ export function render(
   camera.worldY = shot.y
 
   // Skip rebuilding the light map when nothing has meaningfully moved: while
-  // holding or surveying, refresh at ~6 Hz instead of 60 Hz; during active
+  // holding, refresh at ~6 Hz instead of 60 Hz; during active
   // flight, refresh whenever the drone, camera, throttle or phase changes.
-  const idleShot = (state.holding || state.surveying) && state.phase === 'flying'
+  const idleShot = state.holding && state.phase === 'flying'
   const animTick = options.reducedMotion
     ? 0
     : Math.floor(view.time * (idleShot ? 5 : 24))
-  const lightKey = `${state.cavern}:${state.phase}:${options.hardBurn ? 1 : 0}:`
+  const lightKey = `${state.cavern}:${state.phase}:`
     + `${Math.round(camera.screenX)}:${Math.round(camera.screenY)}:${Math.round(scale * 4)}:${Math.round(shot.angle * 40)}:`
     + `${Math.round(state.ship.x * 8)}:${Math.round(state.ship.y * 8)}:${Math.round(state.ship.angle * 20)}:`
     + `${Math.round(state.ship.throttle * 10)}:${state.terrain.beacon?.collected ? 1 : 0}:${animTick}`
@@ -222,7 +221,7 @@ export function render(
     drawSurveyBeacon(frame, state.terrain)
     drawPads(frame, state)
     drawDust(frame)
-    drawLander(frame, state, options.hardBurn)
+    drawLander(frame, state)
     renderParticles(ctx, juice.particles)
   })
 

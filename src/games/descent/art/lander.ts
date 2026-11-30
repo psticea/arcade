@@ -38,7 +38,7 @@ const PRINT_AMBER: Rgb = [255, 176, 0]
 
 const HULL_HALF = 0.64
 
-export function drawLander(frame: DescentFrame, state: DescentState, hardBurn: boolean): void {
+export function drawLander(frame: DescentFrame, state: DescentState): void {
   const { ctx, view } = frame
   const { ship } = state
   const wrecked = state.phase === 'wrecked'
@@ -63,7 +63,7 @@ export function drawLander(frame: DescentFrame, state: DescentState, hardBurn: b
   ctx.rotate(ship.angle)
   ctx.scale(size, size)
 
-  drawExhaust(frame, state, hardBurn, state.holding ? 0.32 : ship.throttle, bob, size)
+  drawExhaust(frame, state, state.holding ? 0.32 : ship.throttle, bob, size)
   drawLegs(frame, view.legs, false)
 
   // --- Warm ivory-and-brass pressure hull with a heavy ink keyline -----------
@@ -330,7 +330,6 @@ function drawLegs(frame: DescentFrame, compression: number, wrecked: boolean): v
 function drawExhaust(
   frame: DescentFrame,
   state: DescentState,
-  hardBurn: boolean,
   throttle: number,
   bob: number,
   size: number,
@@ -340,10 +339,10 @@ function drawExhaust(
   if (throttle <= 0.02 || fuel <= 0) return
 
   const fuelFraction = clamp(fuel / FUEL_CAPACITY, 0, 1)
-  const length = (0.9 + throttle * 1.9) * (0.4 + fuelFraction * 0.6) * (hardBurn ? 1.55 : 1)
+  const length = (0.9 + throttle * 1.9) * (0.4 + fuelFraction * 0.6)
   const flicker = 0.86 + Math.sin(view.time * 46) * 0.09 + Math.sin(view.time * 91) * 0.05
   const reach = length * flicker
-  const hot: Rgb = hardBurn ? EXHAUST_HARD : EXHAUST
+  const hot: Rgb = EXHAUST
   const root = SHIP_RADIUS * 0.74
 
   // Brass engine bell.
@@ -393,7 +392,7 @@ function drawExhaust(
   if (frame.drawLight) {
     const tipX = ship.x - Math.sin(ship.angle) * (root + reach * 0.8)
     const tipY = ship.y + bob + Math.cos(ship.angle) * (root + reach * 0.8)
-    stampGlow(frame.light, hot, tipX, tipY, 3 + reach * 2.2, throttle * (hardBurn ? 0.75 : 0.45) * flicker)
+    stampGlow(frame.light, hot, tipX, tipY, 3 + reach * 2.2, throttle * 0.45 * flicker)
   }
 }
 

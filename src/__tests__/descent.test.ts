@@ -53,7 +53,7 @@ import { summaryFor } from '../games/descent/index.ts'
 
 const DT = 1 / 120
 const IDLE: DescentInput = {
-  rotateLeft: false, rotateRight: false, thrust: false, survey: false, hardBurn: false,
+  rotateLeft: false, rotateRight: false, thrust: false,
 }
 
 /** Skip the hold at the top of the cavern, as if the pilot had taken control. */
@@ -156,14 +156,6 @@ describe('DESCENT flight model', () => {
     expect(state.ship.vy).toBeLessThan(GRAVITY * 0.6)
   })
 
-  it('hard burn costs materially more fuel than normal thrust', () => {
-    const normal = released(createState(createRng(5), 5))
-    run(normal, 1, { ...IDLE, thrust: true })
-    const hard = released(createState(createRng(5), 5))
-    run(hard, 1, { ...IDLE, hardBurn: true })
-    expect(FUEL_CAPACITY - hard.fuel).toBeGreaterThan((FUEL_CAPACITY - normal.fuel) * 2)
-  })
-
   it('steering is rate-controlled: the turn stops when the key is let go', () => {
     const state = released(createState(createRng(6), 6))
     run(state, 0.3, { ...IDLE, rotateLeft: true })
@@ -211,14 +203,6 @@ describe('DESCENT flight model', () => {
     }
   })
 
-  it('a hard burn can still drive the drone into the roof hard enough to break it', () => {
-    const rng = createRng(4)
-    const state = released(createState(rng, 4))
-    run(state, 4, { ...IDLE, hardBurn: true })
-    expect(state.phase).toBe('wrecked')
-    expect(state.crash).toBe('roof')
-  })
-
   it('a finger still down from the last cavern does not release the next hold', () => {
     const rng = createRng(5)
     const state = createState(rng, 5)
@@ -232,21 +216,10 @@ describe('DESCENT flight model', () => {
     expect(state.holding).toBe(true)
   })
 
-  it('SURVEY stops the clock in flight', () => {
-    const state = released(createState(createRng(6), 6))
-    run(state, 0.5)
-    const before = JSON.stringify(state.ship)
-    const fuel = state.fuel
-    run(state, 2, { ...IDLE, survey: true, thrust: true })
-    expect(JSON.stringify(state.ship)).toBe(before)
-    expect(state.fuel).toBe(fuel)
-    expect(state.surveying).toBe(true)
-  })
-
   it('holds station until the pilot first touches a control', () => {
     const state = createState(createRng(6), 6)
     const start = { ...state.ship }
-    run(state, 3, { ...IDLE, survey: true })
+    run(state, 3)
     expect(state.holding).toBe(true)
     expect(state.ship.y).toBe(start.y)
     expect(state.fuel).toBe(FUEL_CAPACITY)
@@ -980,6 +953,6 @@ describe('DESCENT biomes, updrafts and survey cores', () => {
     const roof = released(createState(createRng(4), 4))
     roof.phase = 'wrecked'
     roof.crash = 'roof'
-    expect(summaryFor(roof)).toMatch(/HARD BURN/i)
+    expect(summaryFor(roof)).toMatch(/roof/i)
   })
 })
